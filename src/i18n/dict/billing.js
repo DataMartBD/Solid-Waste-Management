@@ -5,6 +5,16 @@
 
 export default {
   en: {
+    'billing.round.label': 'Billing round',
+    'billing.round.all': 'All routes',
+    'billing.round.summary': '{route}: {count} households still to pay · {due} due · {received} received. Listed in walking order.',
+    'billing.flats.show': 'Show {count} flats ({unpaid} to pay)',
+    'billing.flats.hide': 'Hide flats',
+    'billing.flats.payByFlat': 'Pay by flat',
+    'billing.flats.flat': 'Flat {unit}',
+    'billing.flats.floor': 'floor {floor}',
+    'billing.flats.building': 'Building part',
+    'billing.flats.payingFor': 'Paying for',
     'billing.title': 'Service Charge Collection',
     'billing.subtitle': 'Automated billing & reconciliation · period {period}',
     'billing.exportCsv': 'Export CSV',
@@ -68,6 +78,16 @@ export default {
     'billing.generateConfirm': 'Issue {count} bills',
   },
   bn: {
+    'billing.round.label': 'বিলিং রাউন্ড',
+    'billing.round.all': 'সব রুট',
+    'billing.round.summary': '{route}: {count}টি হাউসহোল্ডের বাকি · বকেয়া {due} · আদায় {received}। হাঁটার ক্রমে সাজানো।',
+    'billing.flats.show': '{count}টি ফ্ল্যাট দেখুন ({unpaid}টি বাকি)',
+    'billing.flats.hide': 'ফ্ল্যাট লুকান',
+    'billing.flats.payByFlat': 'ফ্ল্যাট অনুযায়ী আদায়',
+    'billing.flats.flat': 'ফ্ল্যাট {unit}',
+    'billing.flats.floor': '{floor} তলা',
+    'billing.flats.building': 'ভবনের অংশ',
+    'billing.flats.payingFor': 'যার জন্য',
     'billing.title': 'সার্ভিস চার্জ আদায়',
     'billing.subtitle': 'স্বয়ংক্রিয় বিল ও হিসাব মিলকরণ · সময়কাল {period}',
     'billing.exportCsv': 'সিএসভি ডাউনলোড',

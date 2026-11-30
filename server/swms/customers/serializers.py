@@ -40,7 +40,7 @@ from swms.common.serializers import SwmsModelSerializer
 from swms.fieldops.models import Collector
 
 from .models import (
-    CollectionPoint, Holding, HoldingStatus, Household, Occupancy, OwnerRole,
+    CollectionPoint, Holding, HoldingStatus, Household, Occupancy, OwnerRole, Payer,
     PotentialCustomer,
 )
 
@@ -212,6 +212,10 @@ class HoldingSerializer(SwmsModelSerializer):
     collectionPoint = serializers.ChoiceField(
         source="collection_point", choices=CollectionPoint.choices, required=False
     )
+    #: Who settles the bill: the building, or each flat its own share.
+    payer = serializers.ChoiceField(choices=Payer.choices, required=False)
+    #: Who registered the building.
+    enteredBy = serializers.CharField(source="created_by.name", read_only=True, default=None)
     unitsTotal = serializers.IntegerField(source="units_total", required=False, allow_null=True)
 
     lat = serializers.FloatField(allow_null=True, required=False)
@@ -293,6 +297,8 @@ class HoldingSerializer(SwmsModelSerializer):
             "ownerRole",
             "ownerPhone",
             "collectionPoint",
+            "payer",
+            "enteredBy",
             "address",
             "floors",
             "unitsTotal",
@@ -379,6 +385,11 @@ class HoldingSerializer(SwmsModelSerializer):
         kind = attrs.get("structure_type", getattr(self.instance, "structure_type", None))
         if kind is not None and kind.pk == KACHA:
             attrs["collection_point"] = CollectionPoint.SINGLE
+        # A single collection point registers no flats, so nobody but the
+        # building can pay.
+        point = attrs.get("collection_point", getattr(self.instance, "collection_point", None))
+        if point == CollectionPoint.SINGLE:
+            attrs["payer"] = Payer.BUILDING
         self._check_geography(attrs)
         self._resolve_road(attrs)
         self._check_family_ids(attrs)
@@ -679,17 +690,24 @@ class HoldingSerializer(SwmsModelSerializer):
             return
         name = (attrs.pop("road") or "").strip()
         ward = attrs.get("ward") or (self.instance.ward if self.instance else None)
-        if not name:
-            raise serializers.ValidationError({"road": "A road is required."})
         if ward is None:
             raise serializers.ValidationError({"ward": "A ward is required."})
+        if not name:
+            # A ward with roads needs one picked; a ward with none yet may not.
+            if Road.objects.filter(ward=ward, active=True).exists():
+                raise serializers.ValidationError({"road": "A road is required."})
+            attrs["road"] = None
+            return
         if len(name) > 120:
             raise serializers.ValidationError({"road": "A road name is at most 120 characters."})
         # The road is typed by hand: a name the ward does not have yet is added
         # to it, the same way the Excel upload adds a new area. Matching ignores
         # case and extra spaces, so "kda  avenue" finds "KDA Avenue".
         name = " ".join(name.split())
-        road = Road.objects.filter(ward=ward, name__iexact=name).first()
+        road = (
+            Road.objects.filter(ward=ward, name__iexact=name).first()
+            or Road.objects.filter(ward=ward, name_bn=name).first()
+        )
         # A new road is only written with the holding, so a form refused for
         # another reason leaves no stray road behind.
         attrs["road"] = road if road is not None else Road(ward=ward, name=name)
@@ -813,6 +831,8 @@ class HouseholdSerializer(HoldingSerializerBase):
     """
 
     routeId = serializers.SerializerMethodField()
+    #: What this flat still owes, where each flat pays its own share.
+    dues = serializers.SerializerMethodField()
 
     class Meta:
         model = Household
@@ -820,7 +840,7 @@ class HouseholdSerializer(HoldingSerializerBase):
             ["id", "status", "occupancy", "usage", "charge"]
             + HoldingSerializerBase.LOCATION_FIELDS
             + HoldingSerializerBase.PROFILE_FIELDS
-            + ["routeId"]
+            + ["routeId", "dues"]
         )
         read_only_fields = ["id"]
         # The generated unique-together validator reports
@@ -829,6 +849,17 @@ class HouseholdSerializer(HoldingSerializerBase):
         # operator what to do. `validate()` below replaces it with a message
         # attached to the field they actually need to change.
         validators = []
+
+    def get_dues(self, obj) -> int:
+        value = getattr(obj, "flat_dues", None)
+        if value is None:
+            from swms.billing.services import household_dues_expr
+
+            value = (
+                Household.objects.filter(pk=obj.pk)
+                .annotate(d=household_dues_expr()).values_list("d", flat=True).first()
+            )
+        return max(int(value or 0), 0)
 
     def validate(self, attrs):
         attrs = super().validate(attrs)

@@ -5,13 +5,13 @@
 export default {
   en: {
     'reports.title': 'Reporting & Records',
-    'reports.subtitle': 'Service collection, customer registers & KPI scorecards · exportable for KCC',
+    'reports.subtitle': 'Service collection, household registers & KPI scorecards · exportable for KCC',
 
     'reports.tab.service': 'Service Collection',
     'reports.tab.waste': 'Waste by collector',
     'reports.tab.bills': 'Bill collection',
     'reports.tab.recon': 'Reconciliation',
-    'reports.tab.customers': 'Customers',
+    'reports.tab.customers': 'Households',
     'reports.tab.kpi': 'KPI Scorecard',
 
     'reports.mode.daily': 'daily',
@@ -146,14 +146,14 @@ export default {
     'reports.recon.cash.note': 'Variance is cash taken from households minus cash handed in to the ward office. A shortfall here is a cash-handling matter, not an unpaid bill.',
 
     // ---- customer reports ----
-    'reports.customers.existing': 'Existing customers',
+    'reports.customers.existing': 'Existing households',
     'reports.customers.potential': 'Potential (ghost homes)',
     'reports.customers.byWard': 'By ward',
     'reports.customers.byRoad': 'By road',
-    'reports.customers.titleExisting': 'Existing customers by {group}',
-    'reports.customers.titlePotential': 'Potential customers by {group}',
+    'reports.customers.titleExisting': 'Existing households by {group}',
+    'reports.customers.titlePotential': 'Potential households by {group}',
     'reports.customers.summary': '{groups} groups · {records} records',
-    'reports.customers.exportSubtitle': 'Smart Sweep SWMS · customer register',
+    'reports.customers.exportSubtitle': 'Smart Sweep SWMS · household register',
 
     'reports.group.ward': 'ward',
     'reports.group.road': 'road',
@@ -169,8 +169,8 @@ export default {
     'reports.customers.col.potentialHomes': 'Potential homes',
     'reports.customers.col.estRevenue': 'Est. monthly revenue (৳)',
 
-    'reports.customers.stat.existing': 'Existing customers',
-    'reports.customers.stat.potential': 'Potential customers',
+    'reports.customers.stat.existing': 'Existing households',
+    'reports.customers.stat.potential': 'Potential households',
     'reports.customers.stat.across': 'across {count} {group}',
     'reports.customers.stat.chargeValue': 'Monthly charge value',
     'reports.customers.stat.estRevenue': 'Est. new revenue',
@@ -183,8 +183,8 @@ export default {
     'reports.customers.stat.roadsCovered': 'Roads covered',
     'reports.customers.stat.distinct': 'distinct groups',
 
-    'reports.customers.registerTitle': 'Customer register (detail)',
-    'reports.customers.surveyTitle': 'Surveyed potential customers (detail)',
+    'reports.customers.registerTitle': 'Household register (detail)',
+    'reports.customers.surveyTitle': 'Surveyed potential households (detail)',
 
     'reports.col.id': 'ID',
     'reports.col.head': 'Head',
@@ -232,13 +232,13 @@ export default {
   },
   bn: {
     'reports.title': 'প্রতিবেদন ও রেকর্ড',
-    'reports.subtitle': 'সেবা ও চার্জ আদায়, গ্রাহক নিবন্ধন ও কেপিআই স্কোরকার্ড · কেসিসির জন্য ডাউনলোডযোগ্য',
+    'reports.subtitle': 'সেবা ও চার্জ আদায়, হাউসহোল্ড নিবন্ধন ও কেপিআই স্কোরকার্ড · কেসিসির জন্য ডাউনলোডযোগ্য',
 
     'reports.tab.service': 'সেবা ও আদায়',
     'reports.tab.waste': 'কালেক্টরভিত্তিক বর্জ্য',
     'reports.tab.bills': 'বিল আদায়',
     'reports.tab.recon': 'মিলকরণ',
-    'reports.tab.customers': 'গ্রাহক',
+    'reports.tab.customers': 'হাউসহোল্ড',
     'reports.tab.kpi': 'কেপিআই স্কোরকার্ড',
 
     'reports.mode.daily': 'দৈনিক',
@@ -370,14 +370,14 @@ export default {
     'reports.recon.cash.note': 'হাউসহোল্ডস থেকে আদায়কৃত নগদ থেকে ওয়ার্ড অফিসে জমা দেওয়া নগদ বাদ দিলে যা থাকে তা-ই ঘাটতি। এটি পেমেন্ট না হওয়া বিল নয়, নগদ ব্যবস্থাপনার বিষয়।',
 
     // ---- customer reports ----
-    'reports.customers.existing': 'বিদ্যমান গ্রাহক',
+    'reports.customers.existing': 'বিদ্যমান হাউসহোল্ড',
     'reports.customers.potential': 'সম্ভাব্য (তালিকাবহির্ভূত বাড়ি)',
     'reports.customers.byWard': 'ওয়ার্ড অনুযায়ী',
     'reports.customers.byRoad': 'রাস্তা অনুযায়ী',
-    'reports.customers.titleExisting': '{group} অনুযায়ী বিদ্যমান গ্রাহক',
-    'reports.customers.titlePotential': '{group} অনুযায়ী সম্ভাব্য গ্রাহক',
+    'reports.customers.titleExisting': '{group} অনুযায়ী বিদ্যমান হাউসহোল্ড',
+    'reports.customers.titlePotential': '{group} অনুযায়ী সম্ভাব্য হাউসহোল্ড',
     'reports.customers.summary': '{groups}টি গ্রুপ · {records}টি রেকর্ড',
-    'reports.customers.exportSubtitle': 'স্মার্ট সুইপ SWMS · গ্রাহক নিবন্ধন',
+    'reports.customers.exportSubtitle': 'স্মার্ট সুইপ SWMS · হাউসহোল্ড নিবন্ধন',
 
     'reports.group.ward': 'ওয়ার্ড',
     'reports.group.road': 'রাস্তা',
@@ -393,8 +393,8 @@ export default {
     'reports.customers.col.potentialHomes': 'সম্ভাব্য বাড়ি',
     'reports.customers.col.estRevenue': 'সম্ভাব্য মাসিক আয় (৳)',
 
-    'reports.customers.stat.existing': 'বিদ্যমান গ্রাহক',
-    'reports.customers.stat.potential': 'সম্ভাব্য গ্রাহক',
+    'reports.customers.stat.existing': 'বিদ্যমান হাউসহোল্ড',
+    'reports.customers.stat.potential': 'সম্ভাব্য হাউসহোল্ড',
     'reports.customers.stat.across': '{count}টি {group} জুড়ে',
     'reports.customers.stat.chargeValue': 'মাসিক চার্জের পরিমাণ',
     'reports.customers.stat.estRevenue': 'সম্ভাব্য নতুন আয়',
@@ -407,8 +407,8 @@ export default {
     'reports.customers.stat.roadsCovered': 'অন্তর্ভুক্ত রাস্তা',
     'reports.customers.stat.distinct': 'পৃথক গ্রুপ',
 
-    'reports.customers.registerTitle': 'গ্রাহক নিবন্ধন (বিস্তারিত)',
-    'reports.customers.surveyTitle': 'জরিপকৃত সম্ভাব্য গ্রাহক (বিস্তারিত)',
+    'reports.customers.registerTitle': 'হাউসহোল্ড নিবন্ধন (বিস্তারিত)',
+    'reports.customers.surveyTitle': 'জরিপকৃত সম্ভাব্য হাউসহোল্ড (বিস্তারিত)',
 
     'reports.col.id': 'আইডি',
     'reports.col.head': 'খানা প্রধান',

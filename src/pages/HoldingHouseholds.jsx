@@ -106,9 +106,17 @@ export default function HoldingHouseholds() {
     })),
   ], [families, potentials])
 
+  // All, or only the active / inactive families (potential rows have neither).
+  const [statusFilter, setStatusFilter] = useState('')
+  const shown = useMemo(
+    () => (statusFilter ? rows.filter((r) => r.status === statusFilter) : rows),
+    [rows, statusFilter],
+  )
+
   const stats = useMemo(() => ({
     total: rows.length,
     active: families.filter((h) => h.status === 'active').length,
+    inactive: families.filter((h) => h.status === 'inactive').length,
     potential: potentials.length,
     // Dues are the building's: one bill per holding.
     dues: holding?.dues || 0,
@@ -140,6 +148,20 @@ export default function HoldingHouseholds() {
     setBusy(false)
     if (result.ok) { load(); setNote({ tone: 'ok', text: t('households.removed') }) }
     else setNote({ tone: 'bad', text: result.error?.detail || t('common.requestFailed') })
+  }
+
+  async function toggleStatus(row) {
+    const next = row.status === 'active' ? 'inactive' : 'active'
+    if (!window.confirm(t(next === 'active' ? 'common.confirmMakeActive' : 'common.confirmMakeInactive', { name: row.head || row.id }))) return
+    setBusy(true)
+    const result = await update('households', row.id, { status: next })
+    setBusy(false)
+    if (!result.ok) {
+      setNote({ tone: 'bad', text: result.error?.fieldError?.('status') || result.error?.detail || t('common.requestFailed') })
+      return
+    }
+    load()
+    setNote({ tone: 'ok', text: t(next === 'active' ? 'households.activated' : 'households.deactivated') })
   }
 
   // Conversion keeps the survey row (stamped converted) so the funnel report
@@ -284,6 +306,14 @@ export default function HoldingHouseholds() {
         ? cellInput('charge', { type: 'number', min: 0, placeholder: '0', 'aria-label': t('holdings.flatTable.charge'), width: 80 })
         : (row.original.charge ? taka(row.original.charge) : '—')),
     }] : []),
+    // Each flat pays its own share: what this flat still owes.
+    ...(holding?.payer === 'flats' && holding?.collectionPoint !== 'single' ? [{
+      accessorKey: 'dues',
+      header: t('holdings.flatTable.dues'),
+      cell: ({ row }) => (row.original.dues > 0
+        ? <span className="badge badge-warn">{taka(row.original.dues)}</span>
+        : <span className="muted-3">—</span>),
+    }] : []),
     {
       accessorKey: 'occupancy',
       header: t('holdings.flatTable.occupancy'),
@@ -309,7 +339,25 @@ export default function HoldingHouseholds() {
     {
       accessorKey: 'status',
       header: t('households.field.status'),
-      cell: ({ row }) => t(`status.${row.original.status}`),
+      cell: ({ row }) => {
+        const r = row.original
+        if (r._type === 'potential') return t(`status.${r.status}`)
+        const on = r.status === 'active'
+        const badge = (
+          <span className={`badge ${on ? 'badge-ok' : 'badge-muted'}`}>
+            <span className="dot" />{t(`status.${r.status}`)}
+          </span>
+        )
+        // One click flips the family between active and inactive.
+        return canWrite ? (
+          <button type="button" className="badge-btn" disabled={busy || Boolean(inline)}
+            title={t(on ? 'households.makeInactive' : 'households.makeActive')}
+            aria-pressed={on} onClick={() => toggleStatus(r)}
+            style={{ background: 'none', border: 0, padding: 0, cursor: 'pointer' }}>
+            {badge}
+          </button>
+        ) : badge
+      },
     },
     {
       id: 'actions',
@@ -354,7 +402,7 @@ export default function HoldingHouseholds() {
       )),
     },
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  ], [t, n, taka, canWrite, busy, id, inline, inlineErrors, askUsage, askCharge])
+  ], [t, n, taka, canWrite, busy, id, inline, inlineErrors, askUsage, askCharge, holding])
 
   const exportColumns = [
     { key: 'id', label: t('households.col.id') },
@@ -385,9 +433,9 @@ export default function HoldingHouseholds() {
           </button>
           <ExportMenu
             title={t('holdings.householdsTitle', { holding: holding?.holdingNo || id })}
-            subtitle={t('common.records', { count: n(rows.length) })}
+            subtitle={t('common.records', { count: n(shown.length) })}
             columns={exportColumns}
-            rows={rows}
+            rows={shown}
             filename={`holding-${id}-households`}
           />
           {/* The building and its customers are edited together, in the
@@ -405,7 +453,7 @@ export default function HoldingHouseholds() {
         </>}
       />
 
-      <div className="stat-grid">
+      <div className="stat-grid stat-compact">
         <StatCard icon={<IconHome size={18} />} label={t('holdings.stat.families')}
           value={n(stats.total)} sub={t('holdings.householdsInThisBuilding')} />
         <StatCard icon={<IconHome size={18} />} tone="ok" label={t('holdings.underServiceLabel')}
@@ -425,10 +473,23 @@ export default function HoldingHouseholds() {
         </div>
       )}
 
-      <div style={{ marginTop: 16 }}>
+      <div className="row gap-8 wrap" style={{ margin: '18px 0 12px' }}>
+        <div className="seg">
+          {[
+            ['', t('holdings.filter.all', { count: n(stats.total) })],
+            ['active', `${t('households.filter.active')} (${n(stats.active)})`],
+            ['inactive', `${t('households.filter.inactive')} (${n(stats.inactive)})`],
+          ].map(([k, l]) => (
+            <button key={k || 'all'} type="button" className={statusFilter === k ? 'on' : ''}
+              onClick={() => setStatusFilter(k)}>{l}</button>
+          ))}
+        </div>
+      </div>
+
+      <div>
         <DataTable
           columns={columns}
-          data={rows}
+          data={shown}
           loading={loading}
           searchPlaceholder={t('holdings.searchFamilies')}
           empty={<EmptyState>{t('holdings.noFamilies')}</EmptyState>}

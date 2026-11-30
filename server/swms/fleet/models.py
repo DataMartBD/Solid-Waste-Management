@@ -19,6 +19,7 @@ class VanType(models.TextChoices):
     PICKUP = "pickup", "Pickup"
     RICKSHAW_VAN = "rickshaw-van", "Rickshaw van"
     TRICYCLE = "tricycle", "Tricycle"
+    PEDAL_VAN = "pedal-van", "Pedal van"
 
 
 class FuelType(models.TextChoices):
@@ -26,6 +27,12 @@ class FuelType(models.TextChoices):
     PETROL = "petrol", "Petrol"
     CNG = "cng", "CNG"
     ELECTRIC = "electric", "Electric"
+    #: Pedal-powered (a pedal van): burns no fuel, so like electric it has no km/L.
+    PEDAL = "pedal", "Pedal"
+
+
+#: Fuels with no km/L figure: nothing is burned.
+NO_KMPL_FUELS = {FuelType.ELECTRIC, FuelType.PEDAL}
 
 
 class Ownership(models.TextChoices):

@@ -38,6 +38,11 @@ export default {
     'fleet.col.status': 'Status',
     'fleet.unassigned': 'unassigned',
     'fleet.action.retire': 'Retire',
+    'fleet.makeActive': 'Click to make active',
+    'fleet.filter.all': 'All',
+    'fleet.filter.active': 'Active',
+    'fleet.filter.inactive': 'Inactive (idle)',
+    'fleet.makeInactive': 'Click to make idle (inactive)',
     'fleet.confirmRemove': 'Remove {id}?',
 
     // document badges
@@ -81,14 +86,16 @@ export default {
     'fleet.kg': '{v} kg',
 
     // vehicle types / fuel / ownership
-    'fleet.type.compactor': 'compactor',
-    'fleet.type.pickup': 'pickup',
-    'fleet.type.rickshaw-van': 'rickshaw-van',
-    'fleet.type.tricycle': 'tricycle',
-    'fleet.fuelType.diesel': 'diesel',
-    'fleet.fuelType.petrol': 'petrol',
-    'fleet.fuelType.electric': 'electric',
-    'fleet.fuelType.cng': 'cng',
+    'fleet.type.compactor': 'Compactor',
+    'fleet.type.pickup': 'Pickup',
+    'fleet.type.rickshaw-van': 'Rickshaw Van',
+    'fleet.type.tricycle': 'Tricycle',
+    'fleet.type.pedal-van': 'Pedal Van',
+    'fleet.fuelType.diesel': 'Diesel',
+    'fleet.fuelType.petrol': 'Petrol',
+    'fleet.fuelType.electric': 'Electric',
+    'fleet.fuelType.cng': 'CNG',
+    'fleet.fuelType.pedal': 'Pedal',
     'fleet.ownership.owned': 'owned',
     'fleet.ownership.leased': 'leased',
 
@@ -200,6 +207,11 @@ export default {
     'fleet.col.status': 'অবস্থা',
     'fleet.unassigned': 'বরাদ্দ নেই',
     'fleet.action.retire': 'অবসরে পাঠান',
+    'fleet.makeActive': 'একটিভ করতে ক্লিক করুন',
+    'fleet.filter.all': 'সব',
+    'fleet.filter.active': 'একটিভ',
+    'fleet.filter.inactive': 'ইনাক্টিভ (আইডল)',
+    'fleet.makeInactive': 'আইডল (ইনাক্টিভ) করতে ক্লিক করুন',
     'fleet.confirmRemove': '{id} সরিয়ে ফেলবেন?',
 
     // document badges
@@ -247,10 +259,12 @@ export default {
     'fleet.type.pickup': 'পিকআপ',
     'fleet.type.rickshaw-van': 'রিকশা ভ্যান',
     'fleet.type.tricycle': 'ট্রাইসাইকেল',
+    'fleet.type.pedal-van': 'প্যাডেল ভ্যান',
     'fleet.fuelType.diesel': 'ডিজেল',
     'fleet.fuelType.petrol': 'পেট্রোল',
     'fleet.fuelType.electric': 'বৈদ্যুতিক',
     'fleet.fuelType.cng': 'সিএনজি',
+    'fleet.fuelType.pedal': 'প্যাডেল',
     'fleet.ownership.owned': 'নিজস্ব',
     'fleet.ownership.leased': 'ইজারা',
 

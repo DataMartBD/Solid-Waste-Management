@@ -54,7 +54,7 @@ export default function Agencies() {
   const load = useCallback(async () => {
     setLoading(true)
     try {
-      const data = await api.list({ search: query || undefined, status: status || undefined })
+      const data = await api.list({ search: query || undefined })
       setRows(Array.isArray(data) ? data : data.results || [])
       setError('')
     } catch {
@@ -62,9 +62,26 @@ export default function Agencies() {
     } finally {
       setLoading(false)
     }
-  }, [query, status, t])
+  }, [query, t])
 
   useEffect(() => { load() }, [load])
+
+  // One click suspends an active agency or puts a suspended one back to work.
+  // Expired and terminated contracts are changed in the form, not here.
+  const [toggling, setToggling] = useState(null)
+  async function toggleStatus(row) {
+    if (!window.confirm(t(row.status !== 'active' ? 'common.confirmMakeActive' : 'common.confirmMakeInactive', { name: row.name }))) return
+    setToggling(row.id)
+    try {
+      await api.update(row.id, { status: row.status === 'active' ? 'suspended' : 'active' })
+      setError('')
+      await load()
+    } catch (err) {
+      setError(err?.fieldError?.('status') || err?.detail || t('common.requestFailed'))
+    } finally {
+      setToggling(null)
+    }
+  }
 
   async function openStaff(id) {
     if (expanded === id) { setExpanded(null); return }
@@ -78,6 +95,9 @@ export default function Agencies() {
       }
     }
   }
+
+  const shown = useMemo(() => (status ? rows.filter((r) => r.status === status) : rows), [rows, status])
+  const countOf = (s) => rows.filter((r) => r.status === s).length
 
   const stats = useMemo(() => ({
     total: rows.length,
@@ -109,9 +129,9 @@ export default function Agencies() {
         actions={<>
           <ExportMenu
             title={t('agencies.title')}
-            subtitle={t('common.records', { count: n(rows.length) })}
+            subtitle={t('common.records', { count: n(shown.length) })}
             columns={exportColumns}
-            rows={rows}
+            rows={shown}
             filename="agencies"
           />
           {canWrite && (
@@ -122,7 +142,7 @@ export default function Agencies() {
         </>}
       />
 
-      <div className="stat-grid">
+      <div className="stat-grid stat-compact">
         <StatCard icon={<IconUsers size={18} />} label={t('agencies.stat.total')} value={n(stats.total)} sub={t('agencies.stat.totalSub')} />
         <StatCard icon={<IconCheck size={18} />} label={t('agencies.stat.active')} value={n(stats.active)} sub={t('agencies.stat.activeSub')} tone="ok" />
         <StatCard icon={<IconAlert size={18} />} label={t('agencies.stat.expired')} value={n(stats.expiring)} sub={t('agencies.stat.expiredSub')} tone="warn" />
@@ -133,9 +153,8 @@ export default function Agencies() {
         <div className="seg">
           {[
             ['', t('agencies.filter.all', { count: n(stats.total) })],
-            ['active', t('opt.agencyStatus.active')],
-            ['suspended', t('opt.agencyStatus.suspended')],
-            ['expired', t('opt.agencyStatus.expired')],
+            ...['active', 'suspended', 'expired', 'terminated'].map((s) => (
+              [s, `${t(`opt.agencyStatus.${s}`)} (${n(countOf(s))})`])),
           ].map(([k, label]) => (
             <button key={k || 'all'} type="button" className={status === k ? 'on' : ''} onClick={() => setStatus(k)}>{label}</button>
           ))}
@@ -145,7 +164,7 @@ export default function Agencies() {
           <input placeholder={t('agencies.searchPlaceholder')} value={query} onChange={(e) => setQuery(e.target.value)} />
         </div>
         <div className="grow" />
-        <span className="tiny muted">{t('common.shown', { count: n(rows.length) })}</span>
+        <span className="tiny muted">{t('common.shown', { count: n(shown.length) })}</span>
       </div>
 
       {error && <div className="app-banner error" role="alert">{error}</div>}
@@ -169,7 +188,7 @@ export default function Agencies() {
               </tr>
             </thead>
             <tbody>
-              {rows.map((row) => (
+              {shown.map((row) => (
                 <AgencyRow
                   key={row.id}
                   row={row}
@@ -178,6 +197,9 @@ export default function Agencies() {
                   onToggle={() => openStaff(row.id)}
                   onEdit={canWrite ? () => setEditing(row) : null}
                   onRemit={canWrite ? () => setRemitting(row) : null}
+                  onToggleStatus={canWrite && (row.status === 'active' || row.status === 'suspended')
+                    ? () => toggleStatus(row) : null}
+                  toggling={toggling === row.id}
                   geo={geoOf(row)}
                   t={t}
                   n={n}
@@ -187,7 +209,7 @@ export default function Agencies() {
           </table>
         </div>
         {loading && <div className="muted small" style={{ padding: 16 }}>{t('common.loading')}</div>}
-        {!loading && rows.length === 0 && <EmptyState>{t('agencies.empty')}</EmptyState>}
+        {!loading && shown.length === 0 && <EmptyState>{t('agencies.empty')}</EmptyState>}
       </div>
 
       {editing && (
@@ -213,7 +235,7 @@ export default function Agencies() {
   )
 }
 
-function AgencyRow({ row, open, staff, onToggle, onEdit, onRemit, geo, t, n }) {
+function AgencyRow({ row, open, staff, onToggle, onEdit, onRemit, onToggleStatus, toggling, geo, t, n }) {
   const { optLabel: typeLabel, localName } = useLang()
   const { agencyTypes } = useData()
   return (
@@ -244,9 +266,21 @@ function AgencyRow({ row, open, staff, onToggle, onEdit, onRemit, geo, t, n }) {
           )}
         </td>
         <td>
-          <span className={`badge badge-${STATUS_TONES[row.status] || 'muted'}`}>
-            <span className="dot" />{t(`opt.agencyStatus.${row.status}`)}
-          </span>
+          {(() => {
+            const badge = (
+              <span className={`badge badge-${STATUS_TONES[row.status] || 'muted'}`}>
+                <span className="dot" />{t(`opt.agencyStatus.${row.status}`)}
+              </span>
+            )
+            return onToggleStatus ? (
+              <button type="button" aria-pressed={row.status === 'active'} disabled={toggling}
+                title={t(row.status === 'active' ? 'agencies.makeSuspended' : 'agencies.makeActive')}
+                onClick={onToggleStatus}
+                style={{ background: 'none', border: 0, padding: 0, cursor: 'pointer' }}>
+                {badge}
+              </button>
+            ) : badge
+          })()}
         </td>
         <td style={{ textAlign: 'right' }}>
           <div className="row" style={{ gap: 2, justifyContent: 'flex-end' }}>

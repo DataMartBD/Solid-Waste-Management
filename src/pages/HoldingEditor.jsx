@@ -14,7 +14,7 @@ import { IconPlus, IconHome, IconTrash, IconRoute } from '../components/Icons.js
 import { AddToRouteModal } from '../components/RouteAssign.jsx'
 import { canAccess } from '../access.js'
 import { collectorForRoute } from '../utils/collection.js'
-import { pickableAgencies } from '../utils/agencies.js'
+import { myWardIds, pickableAgencies } from '../utils/agencies.js'
 
 // Registering a building and the families in it, on one page.
 //
@@ -43,6 +43,8 @@ const BLANK_HOLDING = {
   district: '', thana: '', city: '', ward: '', road: '', lane: '', holdingNo: '', holdingType: '', structureType: '',
   ownerRole: 'owner', ownerName: '', ownerPhone: '',
   collectionPoint: 'single',
+  // Who settles the bill when flats are registered: the building or each flat.
+  payer: 'building',
   floors: '', unitsTotal: '', notes: '',
   // Service charge — one per building.
   charge: '', paymentMode: '', paymentDay: 5,
@@ -117,16 +119,7 @@ export default function HoldingEditor() {
   // A narrowed account (a collector, a supervisor, an agency's staff) may only
   // register buildings in its own wards — the server refuses the rest — so the
   // lists offer only those: its wards, its zone's, its city's, or its agency's.
-  const myWards = useMemo(() => {
-    if (!user || user.roleKey === 'super_admin') return null
-    if (user.scopeKind === 'ward') return user.scopeWards?.length ? user.scopeWards : null
-    if (user.scopeKind === 'zone') return user.zoneWards?.length ? user.zoneWards : null
-    const all = catalog?.wards || []
-    if (user.scopeKind === 'city' && user.city) return all.filter((w) => w.city === user.city).map((w) => w.id)
-    const own = user.agency && (agencies || []).find((a) => a.id === user.agency)
-    const ids = own ? (own.cities?.length ? own.cities : own.city ? [own.city] : []) : []
-    return ids.length ? all.filter((w) => ids.includes(w.city)).map((w) => w.id) : null
-  }, [user, catalog, agencies])
+  const myWards = useMemo(() => myWardIds(user, catalog?.wards, agencies), [user, catalog, agencies])
   const myCities = useMemo(() => (myWards
     ? new Set((catalog?.wards || []).filter((w) => myWards.includes(w.id)).map((w) => w.city))
     : null), [myWards, catalog])
@@ -199,6 +192,7 @@ export default function HoldingEditor() {
         ownerRole: holding.ownerRole || 'owner',
         ownerName: holding.ownerName || '', ownerPhone: holding.ownerPhone || '',
         collectionPoint: holding.collectionPoint || 'single',
+        payer: holding.payer || 'building',
         floors: holding.floors ?? '', unitsTotal: holding.unitsTotal ?? '',
         notes: holding.notes || '',
         charge: holding.charge || '',
@@ -238,6 +232,10 @@ export default function HoldingEditor() {
     setError('')
   }
   const roads = catalog?.roadsByWard?.[form.ward] || []
+  const roadOptions = roads.map((name) => {
+    const bn = catalog?.roadNamesBn?.[name]
+    return { value: name, label: (lang === 'bn' && bn) || name, keywords: [name, bn].filter(Boolean) }
+  })
 
   // District → City Corporation / Pourashova → Ward → Road, each narrowing the
   // next. A district shows every city and pourashova set up in it (Setup gives
@@ -366,6 +364,7 @@ export default function HoldingEditor() {
   const payload = useMemo(() => ({
     ...form,
     collectionPoint: singlePoint ? 'single' : form.collectionPoint,
+    payer: singlePoint ? 'building' : form.payer,
     // The city only narrows the ward list; the holding's city is its ward's.
     city: undefined,
     // Omitted rather than sent empty when nobody picked one: the server fills it
@@ -395,7 +394,7 @@ export default function HoldingEditor() {
     event.preventDefault()
     if (busy) return
     if (!form.ward) { setError(t('holdings.wardRequired')); return }
-    if (!form.road.trim()) { setError(t('holdings.roadRequired')); return }
+    if (!form.road.trim() && roads.length > 0) { setError(t('holdings.roadRequired')); return }
     if (!form.holdingNo.trim()) { setError(t('holdings.holdingNoRequired')); return }
     if (!form.ownerName.trim()) { setError(t('holdings.ownerRequired')); return }
 
@@ -501,16 +500,17 @@ export default function HoldingEditor() {
         <div className="editor-stack">
           {/* ---------------------------------------------- the building --- */}
           <Section title={<><IconHome size={16} /> {t('holdings.editor.buildingPanel')}</>}>
-            {/* Owner first: the person this building is registered to. Widths
-                follow what each field holds — see FIELD_SIZES. */}
+            {/* Holding No first, then the person this building is registered to.
+                Widths follow what each field holds — see FIELD_SIZES. */}
             <FormSection first>
               <FormRow>
+                <Field size="sm" mark label={t('holdings.col.holdingNo')} value={form.holdingNo}
+                  onChange={set('holdingNo')} placeholder="142/B" disabled={busy} autoFocus={isNew} />
                 <Field size="sm" as="select" label={t('holdings.ownerRole')} value={form.ownerRole}
                   onChange={set('ownerRole')} disabled={busy}
                   options={['owner', 'president', 'secretary'].map((v) => ({ value: v, label: t(`holdings.ownerRole.${v}`) }))} />
                 <Field size="lg" mark label={t('holdings.ownerName')} value={form.ownerName}
-                  onChange={set('ownerName')} disabled={busy} hint={t('holdings.ownerRoleHint')}
-                  autoFocus={isNew} />
+                  onChange={set('ownerName')} disabled={busy} hint={t('holdings.ownerRoleHint')} />
                 <Field size="sm" label={t('holdings.ownerPhone')} value={form.ownerPhone}
                   onChange={set('ownerPhone')} placeholder="01XXXXXXXXX" inputMode="numeric"
                   maxLength={11} disabled={busy} hint={t('holdings.phoneHint')} />
@@ -542,20 +542,18 @@ export default function HoldingEditor() {
                   options={wardOptions} />
               </FormRow>
               <FormRow>
-                {/* Typed by hand; the ward's known roads are offered as you type,
-                    and a new name is added to the ward on save. */}
-                <Field size="lg" mark label={t('holdings.col.road')} value={form.road}
-                  onChange={set('road')} disabled={busy || !form.ward} list="holding-road-names"
-                  placeholder={t('holdings.roadPlaceholder')}
-                  hint={form.ward ? t('holdings.roadHint') : t('holdings.editor.pickWardFirst')} />
-                <datalist id="holding-road-names">
-                  {roads.map((name) => <option key={name} value={name} />)}
-                </datalist>
+                {/* Picked from the ward's roads, like the district, city and ward
+                    above. Shown in Bangla when the app is; the value is the road's
+                    name, which is what the server matches. */}
+                <SearchSelect size="lg" mark={roads.length > 0} label={t('holdings.col.road')} value={form.road}
+                  onChange={(value) => { setForm((f) => ({ ...f, road: value || '' })); setError('') }}
+                  disabled={busy || !form.ward} placeholder={t('common.typeToSearch')} emptyText={t('common.noMatch')}
+                  hint={!form.ward ? t('holdings.editor.pickWardFirst')
+                    : roads.length === 0 ? t('holdings.noRoadInWard') : undefined}
+                  options={roadOptions} />
                 <Field size="lg" label={t('holdings.lane')} value={form.lane}
                   onChange={set('lane')} placeholder={t('holdings.lanePlaceholder')} disabled={busy}
                   hint={t('holdings.laneHint')} />
-                <Field size="sm" mark label={t('holdings.col.holdingNo')} value={form.holdingNo}
-                  onChange={set('holdingNo')} placeholder="142/B" disabled={busy} />
               </FormRow>
               <FormRow>
                 <Field size="md" as="select" label={t('holdings.buildingType')} value={form.holdingType}
@@ -587,6 +585,13 @@ export default function HoldingEditor() {
                     onChange={set('collectionPoint')} disabled={busy}
                     hint={t(`holdings.collectionPoint.${form.collectionPoint}Hint`)}
                     options={['single', 'floor', 'both'].map((v) => ({ value: v, label: t(`holdings.collectionPoint.${v}`) }))} />
+                )}
+                {/* Who pays: only where flats are registered. */}
+                {!singlePoint && (
+                  <Field size="md" as="select" label={t('holdings.payer')} value={form.payer}
+                    onChange={set('payer')} disabled={busy}
+                    hint={t(`holdings.payer.${form.payer}Hint`)}
+                    options={['building', 'flats'].map((v) => ({ value: v, label: t(`holdings.payer.${v}`) }))} />
                 )}
               </FormRow>
               {kacha && <div className="tiny muted-3">{t('holdings.collectionPoint.kachaAuto')}</div>}

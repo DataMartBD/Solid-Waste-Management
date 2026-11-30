@@ -22,16 +22,18 @@ import { setup } from '../api/endpoints.js'
 import { useData } from '../context/DataContext.jsx'
 import { useLang } from '../i18n/index.jsx'
 
-const TABS = ['cities', 'zones', 'wards', 'dumpingPoints', 'cityTypes', 'agencyTypes']
+const TABS = ['cities', 'zones', 'wards', 'roads', 'dumpingPoints', 'cityTypes', 'agencyTypes']
 // Tabs whose rows belong to one city, and the list filter that narrows them.
-const BY_CITY = { zones: 'city', wards: 'zone__city', dumpingPoints: 'city' }
+const BY_CITY = { zones: 'city', wards: 'zone__city', roads: 'ward__zone__city', dumpingPoints: 'city' }
 const hhmm = (value) => String(value || '').slice(0, 5)
 
 export default function Setup() {
-  const { t, localName } = useLang()
+  const { t, n, localName } = useLang()
   const { reloadCatalog } = useData()
   const [tab, setTab] = useState('cities')
   const [rows, setRows] = useState([])
+  // '', 'active' or 'inactive' (hidden). Zones have no status, so it is ignored there.
+  const [activeFilter, setActiveFilter] = useState('')
   const [cityTypes, setCityTypes] = useState([])
   const [cities, setCities] = useState([])
   const [zones, setZones] = useState([])
@@ -50,8 +52,8 @@ export default function Setup() {
       // The reference lists are small, and every form here picks from one of them.
       const [data, types, cityRows, zoneRows, wardRows] = await Promise.all([
         setup[tab].list(params), setup.cityTypes.list(), setup.cities.list(), setup.zones.list(),
-        // A dumping point is given the wards it serves.
-        tab === 'dumpingPoints' ? setup.wards.list() : Promise.resolve([]),
+        // A dumping point is given the wards it serves; a road belongs to one.
+        tab === 'dumpingPoints' || tab === 'roads' ? setup.wards.list() : Promise.resolve([]),
       ])
       setRows(data)
       setCityTypes(types)
@@ -66,6 +68,28 @@ export default function Setup() {
   }, [tab, cityFilter, t])
 
   useEffect(() => { load() }, [load])
+
+  // The status badge's click: saves only `active`, then re-reads like a save.
+  const [toggling, setToggling] = useState(null)
+  async function toggleActive(row) {
+    if (!window.confirm(t(row.active === false ? 'common.confirmMakeActive' : 'common.confirmMakeInactive', { name: row.name || row.label || row.id }))) return
+    setToggling(row.id)
+    setError('')
+    try {
+      await setup[tab].update(row.id, { active: row.active === false })
+      await Promise.all([load(), reloadCatalog().catch(() => {})])
+    } catch (err) {
+      setNote('')
+      setError(err?.fieldError?.('active') || err?.detail || t('common.requestFailed'))
+    } finally {
+      setToggling(null)
+    }
+  }
+
+  const hasStatus = tab !== 'zones'
+  const activeCount = rows.filter((r) => r.active !== false).length
+  const shown = hasStatus && activeFilter
+    ? rows.filter((r) => (r.active !== false) === (activeFilter === 'active')) : rows
 
   async function saved(row, created) {
     setEditing(null)
@@ -100,6 +124,18 @@ export default function Setup() {
             {cities.map((c) => <option key={c.id} value={c.id}>{localName(c)}</option>)}
           </select>
         )}
+        {hasStatus && (
+          <div className="seg">
+            {[
+              ['', `${t('setup.filter.all')} (${n(rows.length)})`],
+              ['active', `${t('setup.active')} (${n(activeCount)})`],
+              ['inactive', `${t('setup.inactive')} (${n(rows.length - activeCount)})`],
+            ].map(([k, l]) => (
+              <button key={k || 'all'} type="button" className={activeFilter === k ? 'on' : ''}
+                onClick={() => setActiveFilter(k)}>{l}</button>
+            ))}
+          </div>
+        )}
       </div>
 
       {note && <div className="card card-pad small mb-16" style={{ color: 'var(--ok)' }}>{note}</div>}
@@ -114,18 +150,20 @@ export default function Setup() {
             <div style={{ color: 'var(--danger)', fontWeight: 700 }}>{error}</div>
             <button className="btn btn-ghost btn-sm mt-16" onClick={load}><IconRefresh size={15} /> {t('common.retry')}</button>
           </div>
-        ) : rows.length === 0 ? (
+        ) : shown.length === 0 ? (
           <EmptyState>{t('setup.empty')}</EmptyState>
         ) : tab === 'cities' ? (
-          <CityTable rows={rows} cityTypes={cityTypes} onEdit={setEditing} />
+          <CityTable rows={shown} cityTypes={cityTypes} onEdit={setEditing} onToggle={toggleActive} toggling={toggling} />
         ) : tab === 'zones' ? (
           <ZoneTable rows={rows} cities={cities} onEdit={setEditing} />
         ) : tab === 'wards' ? (
-          <WardTable rows={rows} cities={cities} zones={zones} onEdit={setEditing} />
+          <WardTable rows={shown} cities={cities} zones={zones} onEdit={setEditing} onToggle={toggleActive} toggling={toggling} />
+        ) : tab === 'roads' ? (
+          <RoadTable rows={shown} cities={cities} wards={wards} onEdit={setEditing} onToggle={toggleActive} toggling={toggling} />
         ) : tab === 'dumpingPoints' ? (
-          <DumpingTable rows={rows} cities={cities} onEdit={setEditing} />
+          <DumpingTable rows={shown} cities={cities} onEdit={setEditing} onToggle={toggleActive} toggling={toggling} />
         ) : (
-          <TypeTable rows={rows} onEdit={setEditing} />
+          <TypeTable rows={shown} onEdit={setEditing} onToggle={toggleActive} toggling={toggling} />
         )}
       </div>
 
@@ -140,6 +178,10 @@ export default function Setup() {
         <WardForm ward={editing} cities={cities} zones={zones} defaultCity={cityFilter}
           onClose={() => setEditing(null)} onSaved={saved} />
       )}
+      {editing && tab === 'roads' && (
+        <RoadForm road={editing} cities={cities} wards={wards} zones={zones} defaultCity={cityFilter}
+          onClose={() => setEditing(null)} onSaved={saved} />
+      )}
       {editing && tab === 'dumpingPoints' && (
         <DumpingForm point={editing} cities={cities} wards={wards} zones={zones} defaultCity={cityFilter}
           onClose={() => setEditing(null)} onSaved={saved} />
@@ -151,14 +193,23 @@ export default function Setup() {
   )
 }
 
-function ActiveBadge({ active }) {
+// With `onToggle`, one click flips the row between active and inactive.
+function ActiveBadge({ active, onToggle, busy = false }) {
   const { t } = useLang()
-  return active
+  const badge = active
     ? <span className="badge badge-ok">{t('setup.active')}</span>
     : <span className="badge badge-muted">{t('setup.inactive')}</span>
+  if (!onToggle) return badge
+  return (
+    <button type="button" aria-pressed={active} disabled={busy}
+      title={t(active ? 'setup.makeInactive' : 'setup.makeActive')} onClick={onToggle}
+      style={{ background: 'none', border: 0, padding: 0, cursor: 'pointer' }}>
+      {badge}
+    </button>
+  )
 }
 
-function CityTable({ rows, cityTypes, onEdit }) {
+function CityTable({ rows, cityTypes, onEdit, onToggle, toggling }) {
   const { t, digits, optLabel } = useLang()
   return (
     <div className="table-wrap">
@@ -187,7 +238,7 @@ function CityTable({ rows, cityTypes, onEdit }) {
               <td className="small">{c.district || '—'}</td>
               <td className="mono">{digits(hhmm(c.collectionCutoff))}</td>
               <td className="mono">{digits(hhmm(c.complaintDeadline))}</td>
-              <td><ActiveBadge active={c.active} /></td>
+              <td><ActiveBadge active={c.active} busy={toggling === c.id} onToggle={onToggle ? () => onToggle(c) : undefined} /></td>
               <td><button className="btn btn-ghost btn-sm" onClick={() => onEdit(c)}>{t('common.edit')}</button></td>
             </tr>
           ))}
@@ -197,7 +248,7 @@ function CityTable({ rows, cityTypes, onEdit }) {
   )
 }
 
-function TypeTable({ rows, onEdit }) {
+function TypeTable({ rows, onEdit, onToggle, toggling }) {
   const { t } = useLang()
   return (
     <div className="table-wrap">
@@ -217,7 +268,7 @@ function TypeTable({ rows, onEdit }) {
               <td className="mono">{row.id}</td>
               <td style={{ fontWeight: 600 }}>{row.label}</td>
               <td className="small">{t(row.key) === row.key ? row.label : t(row.key)}</td>
-              <td><ActiveBadge active={row.active !== false} /></td>
+              <td><ActiveBadge active={row.active !== false} busy={toggling === row.id} onToggle={onToggle ? () => onToggle(row) : undefined} /></td>
               <td><button className="btn btn-ghost btn-sm" onClick={() => onEdit(row)}>{t('common.edit')}</button></td>
             </tr>
           ))}
@@ -416,7 +467,7 @@ function ZoneTable({ rows, cities, onEdit }) {
   )
 }
 
-function WardTable({ rows, cities, zones, onEdit }) {
+function WardTable({ rows, cities, zones, onEdit, onToggle, toggling }) {
   const { t, digits, lang } = useLang()
   const cityName = useCityName(cities)
   const zoneName = (id) => {
@@ -448,7 +499,7 @@ function WardTable({ rows, cities, zones, onEdit }) {
               <td className="small">{zoneName(w.zone)}</td>
               <td className="small">{cityName(w.city)}</td>
               <td className="mono tiny">{w.lat != null && w.lng != null ? digits(`${w.lat}, ${w.lng}`) : '—'}</td>
-              <td><ActiveBadge active={w.active !== false} /></td>
+              <td><ActiveBadge active={w.active !== false} busy={toggling === w.id} onToggle={onToggle ? () => onToggle(w) : undefined} /></td>
               <td><button className="btn btn-ghost btn-sm" onClick={() => onEdit(w)}>{t('common.edit')}</button></td>
             </tr>
           ))}
@@ -601,9 +652,126 @@ function WardForm({ ward, cities, zones, defaultCity, onClose, onSaved }) {
   )
 }
 
+function RoadTable({ rows, cities, wards, onEdit, onToggle, toggling }) {
+  const { t, digits, lang, wardName } = useLang()
+  const cityName = useCityName(cities)
+  const wardLabel = (id) => {
+    const ward = wards.find((w) => w.id === id)
+    return ward ? (lang === 'bn' && ward.nameBn) || ward.name : (wardName?.(id) || id)
+  }
+  // Grouped by ward, in the order the holding form offers them.
+  const sorted = [...rows].sort((a, b) => String(a.ward).localeCompare(String(b.ward))
+    || (a.sortOrder ?? 0) - (b.sortOrder ?? 0) || String(a.name).localeCompare(String(b.name)))
+  return (
+    <div className="table-wrap">
+      <table className="data">
+        <thead>
+          <tr>
+            <th>{t('setup.col.ward')}</th>
+            <th>{t('setup.col.order')}</th>
+            <th>{t('setup.col.name')}</th>
+            <th>{t('setup.col.city')}</th>
+            <th>{t('setup.col.status')}</th>
+            <th />
+          </tr>
+        </thead>
+        <tbody>
+          {sorted.map((r) => (
+            <tr key={r.id}>
+              <td className="small">{wardLabel(r.ward)}<div className="tiny muted-3 mono">{r.ward}</div></td>
+              <td className="mono">{digits(String(r.sortOrder ?? 0))}</td>
+              <td style={{ fontWeight: 600 }}>
+                {r.name}
+                {r.nameBn && <div className="tiny muted-3">{r.nameBn}</div>}
+              </td>
+              <td className="small">{cityName(r.city)}</td>
+              <td><ActiveBadge active={r.active !== false} busy={toggling === r.id} onToggle={onToggle ? () => onToggle(r) : undefined} /></td>
+              <td><button className="btn btn-ghost btn-sm" onClick={() => onEdit(r)}>{t('common.edit')}</button></td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  )
+}
+
+function RoadForm({ road, cities, wards, zones, defaultCity, onClose, onSaved }) {
+  const { t, localName, lang } = useLang()
+  const isNew = !road.id
+  const cityOfZone = new Map(zones.map((z) => [z.id, z.city]))
+  const cityOfWard = (id) => cityOfZone.get(wards.find((w) => w.id === id)?.zone)
+  const [form, setForm] = useState({
+    city: road.city || cityOfWard(road.ward) || defaultCity || cities[0]?.id || '',
+    ward: road.ward || '', name: road.name || '', nameBn: road.nameBn || '',
+    sortOrder: road.sortOrder ?? '', active: road.active !== false,
+  })
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+  const set = (k) => (e) => { setForm((f) => ({ ...f, [k]: e.target.value })); setError('') }
+  // The ward list narrows to the chosen city; picking another city clears the ward.
+  const cityWards = wards.filter((w) => cityOfZone.get(w.zone) === form.city)
+  const wardText = (w) => `${(lang === 'bn' && w.nameBn) || w.name} (${w.id})`
+
+  async function submit(e) {
+    e.preventDefault()
+    if (!form.name.trim() || !form.ward) { setError(t('setup.requiredWard')); return }
+    const order = form.sortOrder === '' ? null : Number(form.sortOrder)
+    if (order != null && (!Number.isInteger(order) || order < 0)) { setError(t('setup.badOrder')); return }
+    setBusy(true)
+    try {
+      const body = {
+        ward: form.ward, name: form.name.trim(), nameBn: form.nameBn.trim(), active: form.active,
+        ...(order != null ? { sortOrder: order } : {}),
+      }
+      const row = isNew ? await setup.roads.create(body) : await setup.roads.update(road.id, body)
+      onSaved(row, isNew)
+    } catch (err) {
+      setError(firstError(err, ['name', 'ward', 'nameBn', 'sortOrder'], t('common.requestFailed')))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  return (
+    <Modal title={isNew ? t('setup.add.roads') : t('setup.roadEdit')} subtitle={isNew ? t('setup.roadHint') : road.name}
+      onClose={onClose} width={560}>
+      <form onSubmit={submit}>
+        <FormRow>
+          <Field half as="select" label={t('setup.col.city')} value={form.city} disabled={busy}
+            onChange={(e) => { setForm((f) => ({ ...f, city: e.target.value, ward: '' })); setError('') }}
+            options={[{ value: '', label: '—' }, ...cities.map((c) => ({ value: c.id, label: localName(c) }))]} />
+          <SearchSelect half label={t('setup.col.ward')} value={form.ward} disabled={busy || !form.city}
+            onChange={(value) => { setForm((f) => ({ ...f, ward: value || '' })); setError('') }}
+            placeholder={t('common.typeToSearch')} emptyText={t('common.noMatch')}
+            options={cityWards.map((w) => ({ value: w.id, label: wardText(w), keywords: [w.id, w.name, w.nameBn] }))} />
+        </FormRow>
+        <Field label={t('setup.col.name')} value={form.name} onChange={set('name')} disabled={busy}
+          placeholder={t('setup.roadNamePlaceholder')} autoFocus={isNew} maxLength={120} />
+        <Field label={t('setup.col.nameBn')} value={form.nameBn} onChange={set('nameBn')} disabled={busy}
+          placeholder={t('setup.roadNameBnPlaceholder')} hint={t('setup.nameBnHint')} maxLength={120} />
+        <FormRow>
+          <Field half label={t('setup.col.order')} value={form.sortOrder} onChange={set('sortOrder')} disabled={busy}
+            inputMode="numeric" placeholder="1" hint={t('setup.orderHint')} />
+          <Field half as="select" label={t('setup.col.status')} value={form.active ? 'yes' : 'no'} disabled={busy}
+            onChange={(e) => setForm((f) => ({ ...f, active: e.target.value === 'yes' }))}
+            hint={t('setup.inactiveHint')}
+            options={[{ value: 'yes', label: t('setup.active') }, { value: 'no', label: t('setup.inactive') }]} />
+        </FormRow>
+        {error && <div className="small mt-8" style={{ color: 'var(--danger)' }}>{error}</div>}
+        <ModalActions>
+          <button type="button" className="btn btn-ghost" onClick={onClose} disabled={busy}>{t('common.cancel')}</button>
+          <button type="submit" className="btn btn-primary" disabled={busy}>
+            {busy ? <span className="spinner" /> : t('common.save')}
+          </button>
+        </ModalActions>
+      </form>
+    </Modal>
+  )
+}
+
 const DUMP_KINDS = ['dumping_area', 'disposal_site', 'transfer_station']
 
-function DumpingTable({ rows, cities, onEdit }) {
+function DumpingTable({ rows, cities, onEdit, onToggle, toggling }) {
   const { t, n, localName } = useLang()
   const cityName = useCityName(cities)
   return (
@@ -631,7 +799,10 @@ function DumpingTable({ rows, cities, onEdit }) {
               <td className="small">{cityName(p.city)}</td>
               <td className="small mono">{(p.wards || []).join(', ') || '—'}</td>
               <td className="small">{p.capacityTonnes != null ? t('setup.tonnesPerDay', { n: n(p.capacityTonnes) }) : '—'}</td>
-              <td><ActiveBadge active={p.active !== false} /></td>
+              <td>
+                <ActiveBadge active={p.active !== false} busy={toggling === p.id}
+                  onToggle={onToggle ? () => onToggle(p) : undefined} />
+              </td>
               <td><button className="btn btn-ghost btn-sm" onClick={() => onEdit(p)}>{t('common.edit')}</button></td>
             </tr>
           ))}

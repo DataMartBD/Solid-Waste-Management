@@ -143,6 +143,10 @@ class Collector(TextKeyModel):
         return self.assignments.filter(active=True).first()
 
 
+#: Python weekday digits (Monday = 0 … Sunday = 6) — every day of the week.
+ALL_DAYS = "0123456"
+
+
 class Route(TextKeyModel):
     """An ordered walk of stops down one road, run inside a time window."""
 
@@ -165,6 +169,10 @@ class Route(TextKeyModel):
     # raised. That is every route created through the API without a window.
     window_start = models.TimeField(default=dt.time(6, 0))
     window_end = models.TimeField(default=dt.time(9, 30))
+    #: The weekdays the round runs, as Python weekday digits (Monday = 0). On a
+    #: day not listed its holdings are not due: not in the round, not closed as
+    #: auto-collected, not counted in the day's figures.
+    days = models.CharField(max_length=7, default=ALL_DAYS, db_default=ALL_DAYS)
     active = models.BooleanField(default=True)
 
     class Meta:
@@ -179,6 +187,9 @@ class Route(TextKeyModel):
         if not self.id:
             self.id = route_id(self.ward_id)
         super().save(*args, **kwargs)
+
+    def runs_on(self, day) -> bool:
+        return str(day.weekday()) in (self.days or ALL_DAYS)
 
     @property
     def window(self) -> str:
@@ -440,6 +451,49 @@ class Visit(TextKeyModel):
         if self.status == VisitStatus.COLLECTED:
             self.reason = ""
         super().save(*args, **kwargs)
+
+
+class FlatMiss(models.Model):
+    """A flat (or the building part) left out of a building that was collected.
+
+    Floor-by-floor and "both" buildings are still one stop and one visit; only
+    the exceptions are written. A 20-flat block with one missed flat is one
+    `Visit` (collected) and one row here. Undoing the visit removes these too.
+    `household` is empty for the building part of a "both" holding.
+    """
+
+    COLLECTOR = "collector"
+    COMPLAINT = "complaint"
+    SOURCES = [(COLLECTOR, "Collector"), (COMPLAINT, "Complaint")]
+
+    visit = models.ForeignKey(Visit, on_delete=models.CASCADE, related_name="flat_misses")
+    household = models.ForeignKey(
+        "customers.Household", null=True, blank=True, on_delete=models.CASCADE,
+        related_name="flat_misses",
+    )
+    reason = models.CharField(max_length=12, choices=SkipReason.choices)
+    source = models.CharField(max_length=10, choices=SOURCES, default=COLLECTOR)
+    at = models.DateTimeField(default=timezone.now)
+    recorded_by = models.ForeignKey(
+        "accounts.User", null=True, blank=True, on_delete=models.SET_NULL, related_name="+"
+    )
+
+    class Meta:
+        db_table = "flat_miss"
+        ordering = ["visit_id", "id"]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["visit", "household"], name="flat_miss_one_per_flat",
+                condition=Q(household__isnull=False),
+            ),
+            models.UniqueConstraint(
+                fields=["visit"], name="flat_miss_one_building_part",
+                condition=Q(household__isnull=True),
+            ),
+        ]
+
+    def __str__(self) -> str:
+        return f"{self.visit_id} · {self.household_id or 'building'} ({self.reason})"
 
 
 class DailyCollectionSummary(models.Model):

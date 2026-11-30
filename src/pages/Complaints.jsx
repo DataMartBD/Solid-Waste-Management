@@ -201,7 +201,7 @@ export default function Complaints() {
         </div>
       )}
 
-      <div className="stat-grid" style={{ marginBottom: 20 }}>
+      <div className="stat-grid stat-compact" style={{ marginBottom: 20 }}>
         <StatCard icon={<IconAlert size={18} />} tone="warn" label={t('complaints.stat.active')} value={n(stats.active)}
           sub={`${t('status.open')} · ${t('status.assigned')} · ${t('status.in_progress')}`} />
         <StatCard icon={<IconClock size={18} />} tone="danger" label={t('complaints.stat.breached')} value={n(stats.breached)} sub={t('complaints.stat.breachedSub')} />

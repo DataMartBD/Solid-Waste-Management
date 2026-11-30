@@ -38,7 +38,7 @@ from swms.common.exceptions import DomainError
 from swms.complaints.models import Complaint, ComplaintType
 from swms.customers.models import Holding, HoldingStatus
 
-from .models import DailyCollectionSummary, SkipReason, Visit, VisitSource, VisitStatus
+from .models import DailyCollectionSummary, FlatMiss, SkipReason, Visit, VisitSource, VisitStatus
 
 
 def city_of(holding: Holding) -> City | None:
@@ -83,28 +83,72 @@ def check_missed_on(holding: Holding, day: dt.date, now: dt.datetime | None = No
 
 
 def due_holdings(city: City, day: dt.date):
-    """Active holdings in `city` that are a stop on an active route.
+    """Active holdings in `city` that are a stop on an active route running on `day`.
 
     A holding registered after `day` was not due that day, which matters when
-    a missed day is closed late.
+    a missed day is closed late. A route's day off (its `days`) means its
+    holdings are not due at all that day.
     """
     end_of_day = timezone.make_aware(dt.datetime.combine(day + dt.timedelta(days=1), dt.time()))
     return Holding.objects.filter(
         status=HoldingStatus.ACTIVE,
         ward__zone__city=city,
         route_stop__route__active=True,
+        route_stop__route__days__contains=str(day.weekday()),
         created_at__lt=end_of_day,
     )
 
 
-def _missed_holding_ids(city: City, day: dt.date) -> set[str]:
-    return set(
-        Complaint.objects.filter(
-            type=ComplaintType.MISSED_COLLECTION,
-            missed_on=day,
-            ward__zone__city=city,
-        ).values_list("holding_id", flat=True)
+def _day_complaints(city: City, day: dt.date):
+    return Complaint.objects.filter(
+        type=ComplaintType.MISSED_COLLECTION, missed_on=day, ward__zone__city=city,
     )
+
+
+def _flat_complaint():
+    """A complaint naming one flat of a building collected by floor."""
+    from django.db.models import Q
+
+    return Q(household__isnull=False) & ~Q(holding__collection_point="single")
+
+
+def _missed_holding_ids(city: City, day: dt.date) -> set[str]:
+    """Buildings a complaint says were missed as a whole.
+
+    A complaint from one flat of a floor-by-floor building does not make the
+    whole building missed — only that flat (see `apply_flat_complaints`).
+    """
+    return set(
+        _day_complaints(city, day).exclude(_flat_complaint()).values_list("holding_id", flat=True)
+    )
+
+
+def mark_flat_missed(visit: Visit, household_id: str) -> bool:
+    """Write a complaint's flat as missed on the building's visit. Idempotent."""
+    if visit.status != VisitStatus.COLLECTED:
+        return False
+    _, created = FlatMiss.objects.get_or_create(
+        visit=visit, household_id=household_id,
+        defaults={"reason": SkipReason.COMPLAINT, "source": FlatMiss.COMPLAINT},
+    )
+    return created
+
+
+def apply_flat_complaints(city: City, day: dt.date) -> int:
+    """Mark each flat a complaint names as missed on its building's collected visit."""
+    rows = _day_complaints(city, day).filter(_flat_complaint()).values_list(
+        "holding_id", "household_id"
+    )
+    visits = {
+        v.holding_id: v
+        for v in Visit.objects.filter(served_on=day, holding_id__in={h for h, _ in rows})
+    }
+    changed = 0
+    for holding_id, household_id in rows:
+        visit = visits.get(holding_id)
+        if visit is not None and mark_flat_missed(visit, household_id):
+            changed += 1
+    return changed
 
 
 @transaction.atomic
@@ -170,11 +214,14 @@ def close_day(
     # One at a time: Visit.save() allocates the id and derives `served_on`.
     for visit in visits:
         visit.save()
+    apply_flat_complaints(city, day)
     summarise(city, day, now=now)
     return result
 
 
-def record_missed(holding: Holding, day: dt.date, *, now: dt.datetime | None = None) -> bool:
+def record_missed(
+    holding: Holding, day: dt.date, *, now: dt.datetime | None = None, household_id: str | None = None,
+) -> bool:
     """Apply a missed-collection complaint to a day that has already closed.
 
     An auto visit — written at the cut-off, or earlier by the manual close —
@@ -187,6 +234,26 @@ def record_missed(holding: Holding, day: dt.date, *, now: dt.datetime | None = N
         return False
 
     visit = Visit.objects.filter(holding=holding, served_on=day).first()
+    if household_id and not holding.is_single_point:
+        # One flat of a building collected by floor: only that flat was missed.
+        if visit is None:
+            if not is_closed(city, day, now):
+                return False
+            visit = Visit(
+                holding=holding,
+                agency_id=holding.agency_id,
+                route_id=getattr(getattr(holding, "route_stop", None), "route_id", None),
+                qr=holding.qr or "",
+                status=VisitStatus.COLLECTED,
+                source=VisitSource.AUTO,
+                at=cutoff_at(city, day),
+            )
+            visit.save()
+        if not mark_flat_missed(visit, household_id):
+            return False
+        summarise(city, day, now=now)
+        return True
+
     if visit is None:
         if not is_closed(city, day, now):
             return False

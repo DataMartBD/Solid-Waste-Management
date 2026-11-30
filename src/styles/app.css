@@ -649,6 +649,18 @@ table.data tbody tr.rowlink { cursor: pointer; }
 .stat-vivid-sub { font-size: 12px; margin-top: 4px; color: rgba(255,255,255,.9); position: relative; z-index: 1; }
 .stat-vivid-track { height: 6px; background: rgba(255,255,255,.25); border-radius: 99px; margin-top: 12px; overflow: hidden; }
 .stat-vivid-track > div { height: 100%; background: #fff; border-radius: 99px; transition: width .6s; }
+/* Short stat cards: same look, label and figure on one line. */
+.stat-compact > .card.stat-vivid { display: flex; align-items: center; gap: 10px; padding: 16px 18px; }
+.stat-compact > .card.stat-vivid > .row { order: 1; flex: 1; flex-direction: row-reverse; justify-content: flex-end; gap: 8px; }
+.stat-compact .stat-vivid-icon { width: 30px; height: 30px; }
+.stat-compact .stat-vivid-value { order: 2; font-size: 26px; margin-top: 0; }
+/* The note and progress bar under the figure are what made the cards tall. */
+.stat-compact .stat-vivid-sub, .stat-compact .stat-vivid-track { display: none; }
+/* A ring small enough to sit in a row of short stat cards. */
+.card.mini-chart { display: flex; align-items: center; gap: 12px; padding: 8px 14px; }
+.mini-chart-centre { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center;
+  font-size: 12px; font-weight: 800; pointer-events: none; }
+.mini-chart-key { display: inline-block; width: 8px; height: 8px; border-radius: 2px; margin-right: 5px; }
 .card.stat-vivid-brand { background: linear-gradient(135deg, #047857, #0f766e); --vivid-glow: rgba(4,120,87,.55); }
 .card.stat-vivid-ok { background: linear-gradient(135deg, #15803d, #047857); --vivid-glow: rgba(21,128,61,.55); }
 .card.stat-vivid-info { background: linear-gradient(135deg, #2563eb, #4f46e5); --vivid-glow: rgba(37,99,235,.55); }
@@ -675,24 +687,24 @@ table.data tbody tr.rowlink { cursor: pointer; }
 .dash-vivid > .row.between:first-child .muted { color: rgba(255,255,255,.9); }
 .dash-vivid > .row.between:first-child > * { position: relative; z-index: 1; }
 
-/* Every page: each panel gets its own accent, cycling through the palette. */
-.content .card:not(.stat-vivid) { --acc: #10b981; --acc-bg: rgba(16,185,129,.10); border-top: 4px solid var(--acc); }
-.content .card:not(.stat-vivid):nth-child(6n+2) { --acc: #3b82f6; --acc-bg: rgba(59,130,246,.10); }
-.content .card:not(.stat-vivid):nth-child(6n+3) { --acc: #8b5cf6; --acc-bg: rgba(139,92,246,.10); }
-.content .card:not(.stat-vivid):nth-child(6n+4) { --acc: #f59e0b; --acc-bg: rgba(245,158,11,.12); }
-.content .card:not(.stat-vivid):nth-child(6n+5) { --acc: #f43f5e; --acc-bg: rgba(244,63,94,.10); }
-.content .card:not(.stat-vivid):nth-child(6n+6) { --acc: #06b6d4; --acc-bg: rgba(6,182,212,.10); }
-.content .two-col > .card:not(.stat-vivid):nth-child(2) { --acc: #8b5cf6; --acc-bg: rgba(139,92,246,.10); }
-.content .card:not(.stat-vivid) > .row.between:first-child {
+/* Every page: each titled panel (Section) gets its own accent, cycling through the palette. */
+.content .card.panel { --acc: #10b981; --acc-bg: rgba(16,185,129,.10); border-top: 4px solid var(--acc); }
+.content .card.panel:nth-child(6n+2) { --acc: #3b82f6; --acc-bg: rgba(59,130,246,.10); }
+.content .card.panel:nth-child(6n+3) { --acc: #8b5cf6; --acc-bg: rgba(139,92,246,.10); }
+.content .card.panel:nth-child(6n+4) { --acc: #f59e0b; --acc-bg: rgba(245,158,11,.12); }
+.content .card.panel:nth-child(6n+5) { --acc: #f43f5e; --acc-bg: rgba(244,63,94,.10); }
+.content .card.panel:nth-child(6n+6) { --acc: #06b6d4; --acc-bg: rgba(6,182,212,.10); }
+.content .two-col > .card.panel:nth-child(2) { --acc: #8b5cf6; --acc-bg: rgba(139,92,246,.10); }
+.content .card.panel > .row.between:first-child {
   background: linear-gradient(90deg, var(--acc-bg), transparent 75%);
 }
-.content .card:not(.stat-vivid) > .row.between:first-child h3 { display: flex; align-items: center; gap: 8px; }
-.content .card:not(.stat-vivid) > .row.between:first-child h3::before {
+.content .card.panel > .row.between:first-child h3 { display: flex; align-items: center; gap: 8px; }
+.content .card.panel > .row.between:first-child h3::before {
   content: ''; width: 10px; height: 10px; border-radius: 3px; background: var(--acc); flex: none;
   box-shadow: 0 0 0 3px var(--acc-bg);
 }
-.content .card:not(.stat-vivid) table.data th { background: var(--acc-bg); }
-.content .card:not(.stat-vivid) table.data tbody tr:hover { background: var(--acc-bg); }
+.content .card.panel table.data th { background: var(--acc-bg); }
+.content .card.panel table.data tbody tr:hover { background: var(--acc-bg); }
 
 /* Tabs and switches: the active one is a gradient pill. */
 .content .seg button.on {

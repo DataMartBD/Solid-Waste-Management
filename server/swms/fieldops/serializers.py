@@ -19,6 +19,7 @@ Three translations happen here:
 
 from __future__ import annotations
 
+import datetime as dt
 from collections import Counter
 
 from django.utils import timezone
@@ -282,6 +283,26 @@ class CollectorSerializer(SwmsModelSerializer):
         return None
 
 
+class WeekdaysField(serializers.Field):
+    """Route days on the wire: a sorted list of Python weekdays, Monday = 0."""
+
+    def to_representation(self, value):
+        return sorted({int(ch) for ch in (value or "") if ch.isdigit()})
+
+    def to_internal_value(self, data):
+        if not isinstance(data, (list, tuple)):
+            raise serializers.ValidationError("Send the days as a list of weekdays, Monday = 0.")
+        try:
+            days = sorted({int(d) for d in data})
+        except (TypeError, ValueError):
+            raise serializers.ValidationError("A weekday is a number from 0 (Monday) to 6 (Sunday).")
+        if not days:
+            raise serializers.ValidationError("A route has to run on at least one day.")
+        if days[0] < 0 or days[-1] > 6:
+            raise serializers.ValidationError("A weekday is a number from 0 (Monday) to 6 (Sunday).")
+        return "".join(str(d) for d in days)
+
+
 class RouteSerializer(SwmsModelSerializer):
     """A route and its walking order."""
 
@@ -295,6 +316,7 @@ class RouteSerializer(SwmsModelSerializer):
         source="window_end", required=False, format="%H:%M", input_formats=TIME_FORMATS
     )
     stops = StopIdsField(required=False)
+    days = WeekdaysField(required=False)
     #: Whose round this is. Filled from the creator when they have an agency;
     #: writable so an unbound one — KCC's own staff, a super admin — can say.
     #: A route with none is invisible to every agency-bound user, which is how
@@ -307,7 +329,7 @@ class RouteSerializer(SwmsModelSerializer):
         model = Route
         fields = [
             "id", "name", "ward", "agency", "window", "windowStart", "windowEnd",
-            "stops", "active",
+            "days", "stops", "active",
         ]
         read_only_fields = ["id"]
 
@@ -475,6 +497,33 @@ class RecordVisitSerializer(serializers.Serializer):
         return attrs
 
 
+class FlatsMissedSerializer(serializers.Serializer):
+    """`POST /visits/flats-missed/` — a building collected with some flats left out."""
+
+    holding = serializers.PrimaryKeyRelatedField(queryset=Holding.objects.all())
+    collector = serializers.PrimaryKeyRelatedField(
+        queryset=Collector.objects.all(), required=False, allow_null=True
+    )
+    #: Household ids of the flats missed; empty means every flat was collected.
+    households = serializers.ListField(child=serializers.CharField(), required=False, default=list)
+    #: The building part of a "both" holding was missed.
+    building = serializers.BooleanField(required=False, default=False)
+    reason = serializers.ChoiceField(choices=SkipReason.choices, default=SkipReason.NO_ONE)
+    at = serializers.DateTimeField(required=False, allow_null=True)
+    accuracy = serializers.IntegerField(required=False, allow_null=True, min_value=0)
+    lat = serializers.FloatField(required=False, allow_null=True)
+    lng = serializers.FloatField(required=False, allow_null=True)
+
+    def validate_holding(self, holding):
+        guard(self, ward_id=holding.ward_id, agency_id=holding.agency_id)
+        return holding
+
+    def validate_collector(self, collector):
+        if collector is not None:
+            guard(self, ward_id=collector.ward_id, agency_id=collector.agency_id)
+        return collector
+
+
 class BulkVisitSerializer(serializers.Serializer):
     """The offline queue as a device uploads it.
 
@@ -515,6 +564,39 @@ class ReorderStopsSerializer(serializers.Serializer):
     def validate_stops(self, value):
         route = self.context.get("route")
         return validate_stop_holdings(value, getattr(route, "ward_id", None))
+
+
+class RoutesFromRoadsSerializer(serializers.Serializer):
+    """Make one route per road of a ward from its unplanned holdings."""
+
+    ward = serializers.PrimaryKeyRelatedField(queryset=Ward.objects.all())
+    windowStart = serializers.TimeField(required=False, input_formats=TIME_FORMATS)
+    windowEnd = serializers.TimeField(required=False, input_formats=TIME_FORMATS)
+    agency = serializers.PrimaryKeyRelatedField(
+        queryset=Agency.objects.all(), required=False, allow_null=True
+    )
+    days = WeekdaysField(required=False)
+
+    def validate_ward(self, ward):
+        user = self.context["request"].user
+        visible = user.visible_ward_ids()
+        if visible is not None and ward.id not in visible:
+            raise serializers.ValidationError("This ward is outside your area.")
+        return ward
+
+    def validate_agency(self, agency):
+        guard_agency(self, agency.id if agency else None)
+        return agency
+
+    def validate(self, attrs):
+        start = attrs.get("windowStart") or dt.time(6, 0)
+        end = attrs.get("windowEnd") or dt.time(9, 30)
+        if end <= start:
+            raise serializers.ValidationError(
+                {"windowEnd": "A collection window has to end after it starts."}
+            )
+        attrs["windowStart"], attrs["windowEnd"] = start, end
+        return attrs
 
 
 class SingleStopSerializer(serializers.Serializer):

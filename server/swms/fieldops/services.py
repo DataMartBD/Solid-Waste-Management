@@ -28,7 +28,10 @@ from swms.common.exceptions import DomainError
 from swms.common.realtime import COLLECTOR_STATUS, VISIT_RECORDED, publish
 from swms.customers.models import Holding, HoldingStatus
 
-from .models import Assignment, Attendance, AttendanceDay, Collector, Route, RouteStop, Visit, VisitStatus
+from .models import (
+    Assignment, Attendance, AttendanceDay, Collector, FlatMiss, Route, RouteStop, SkipReason, Visit,
+    VisitStatus,
+)
 
 #: A stop with no visit row for the day *is* pending; there is no such column.
 PENDING = "pending"
@@ -147,6 +150,79 @@ def record_visit(
     return visit
 
 
+@transaction.atomic
+def record_flat_misses(
+    holding,
+    *,
+    households=(),
+    building: bool = False,
+    reason: str = SkipReason.NO_ONE,
+    collector=None,
+    at=None,
+    accuracy=None,
+    lat=None,
+    lng=None,
+    user=None,
+) -> Visit:
+    """Collect a floor-by-floor (or "both") building with some flats left out.
+
+    The building is recorded collected, and only the flats named are written
+    as missed. `building=True` marks the building part of a "both" holding
+    missed. Repeating the call replaces the collector's list for the day (an
+    empty list means every flat was collected); flats a complaint named stay.
+    Leaving everything out is a skip of the whole building, not this.
+    """
+    from swms.customers.models import CollectionPoint
+
+    if not isinstance(holding, Holding):
+        holding = Holding.objects.select_related("route_stop").filter(pk=holding).first()
+    if holding is None:
+        raise DomainError("No such holding.", code="unknown_holding")
+    if holding.is_single_point:
+        raise DomainError(
+            f"Holding {holding.holding_no} is collected at one place, not by flat.",
+            code="single_point",
+        )
+    if reason not in SkipReason.values or reason == SkipReason.COMPLAINT:
+        raise DomainError("Pick why the flats were missed.", code="reason_required")
+    if building and holding.collection_point != CollectionPoint.BOTH:
+        raise DomainError("This holding has no separate building part.", code="no_building_part")
+
+    flats = {
+        h.id: h for h in holding.households.filter(status=HoldingStatus.ACTIVE)
+    }
+    wanted = list(dict.fromkeys(households or []))
+    unknown = [h for h in wanted if h not in flats]
+    if unknown:
+        raise DomainError(
+            f"Not an active flat of holding {holding.holding_no}: {', '.join(unknown)}.",
+            code="unknown_flat",
+        )
+    whole = len(wanted) == len(flats) and (
+        building or holding.collection_point != CollectionPoint.BOTH
+    )
+    if flats and whole:
+        raise DomainError(
+            "Every flat was missed: skip the whole building instead.", code="all_missed"
+        )
+
+    visit = record_visit(
+        holding, collector=collector, status=VisitStatus.COLLECTED, at=at,
+        accuracy=accuracy, lat=lat, lng=lng, source="manual", user=user,
+    )
+    recorder = user if getattr(user, "is_authenticated", False) else None
+    visit.flat_misses.filter(source=FlatMiss.COLLECTOR).delete()
+    kept = set(visit.flat_misses.values_list("household_id", flat=True))
+    rows = [
+        FlatMiss(visit=visit, household_id=h, reason=reason, recorded_by=recorder)
+        for h in wanted if h not in kept
+    ]
+    if building and None not in kept:
+        rows.append(FlatMiss(visit=visit, household=None, reason=reason, recorded_by=recorder))
+    FlatMiss.objects.bulk_create(rows)
+    return visit
+
+
 def bulk_record_visits(rows, user=None) -> dict:
     """Take an offline queue upload.
 
@@ -251,8 +327,11 @@ def assignment_for(collector_id: str) -> Assignment | None:
     )
 
 
-def routes_for_collector(collector_id: str) -> list[Route]:
-    """The routes a collector holds, in the order they were assigned."""
+def routes_for_collector(collector_id: str, day=None) -> list[Route]:
+    """The routes a collector holds, in the order they were assigned.
+
+    With `day`, only the routes that run on that weekday.
+    """
     assignment = assignment_for(collector_id)
     if assignment is None:
         return []
@@ -263,7 +342,10 @@ def routes_for_collector(collector_id: str) -> list[Route]:
             "stops"
         )
     }
-    return [by_id[rid] for rid in ordered_ids if rid in by_id]
+    return [
+        by_id[rid] for rid in ordered_ids
+        if rid in by_id and (day is None or by_id[rid].runs_on(day))
+    ]
 
 
 def round_for_collector(collector_id: str, day=None, *, user=None) -> list[dict]:
@@ -279,7 +361,7 @@ def round_for_collector(collector_id: str, day=None, *, user=None) -> list[dict]
     other endpoint; a city-wide user sees the whole round.
     """
     day = day or timezone.localdate()
-    routes = routes_for_collector(collector_id)
+    routes = routes_for_collector(collector_id, day)
     if not routes:
         return []
 
@@ -292,6 +374,7 @@ def round_for_collector(collector_id: str, day=None, *, user=None) -> list[dict]
         # holding, however many families live in it. The family count is shown
         # so the collector knows how big the pickup is.
         .select_related("holding", "holding__road")
+        .prefetch_related("holding__households")
         .annotate(
             units=Count(
                 "holding__households",
@@ -315,7 +398,9 @@ def round_for_collector(collector_id: str, day=None, *, user=None) -> list[dict]
     holding_ids = [stop.holding_id for stops in by_route.values() for stop in stops]
     visits = {
         visit.holding_id: visit
-        for visit in Visit.objects.filter(holding_id__in=holding_ids, served_on=day)
+        for visit in Visit.objects.filter(
+            holding_id__in=holding_ids, served_on=day
+        ).prefetch_related("flat_misses")
     }
 
     stops: list[dict] = []
@@ -331,8 +416,27 @@ def round_for_collector(collector_id: str, day=None, *, user=None) -> list[dict]
     return stops
 
 
+def _flats_of(holding) -> list[dict]:
+    """The active flats of a building collected by floor, in floor order."""
+    if holding.is_single_point:
+        return []
+    rows = [h for h in holding.households.all() if h.status == HoldingStatus.ACTIVE]
+    rows.sort(key=lambda h: (h.floor or "", h.unit or ""))
+    return [{"id": h.id, "unit": h.unit, "floor": h.floor, "head": h.head} for h in rows]
+
+
+def _misses_of(visit: Visit | None) -> list[dict]:
+    if visit is None:
+        return []
+    return [
+        {"household": m.household_id, "reason": m.reason, "source": m.source}
+        for m in visit.flat_misses.all()
+    ]
+
+
 def _stop_payload(stop: RouteStop, route: Route, visit: Visit | None) -> dict:
     holding = stop.holding
+    missed = _misses_of(visit)
     return {
         "holding": holding.id,
         "holdingNo": holding.holding_no,
@@ -340,7 +444,7 @@ def _stop_payload(stop: RouteStop, route: Route, visit: Visit | None) -> dict:
         "routeName": route.name,
         "seq": stop.seq,
         "head": holding.owner_name,
-        "road": holding.road.name,
+        "road": holding.road.name if holding.road_id else "",
         "ward": holding.ward_id,
         "lat": _as_float(holding.lat),
         "lng": _as_float(holding.lng),
@@ -356,6 +460,10 @@ def _stop_payload(stop: RouteStop, route: Route, visit: Visit | None) -> dict:
         "visitId": visit.id if visit else None,
         "synced": visit.synced if visit else None,
         "by": visit.collector_id if visit else None,
+        # Floor-by-floor and "both" buildings: the flats, and any left out today.
+        "collectionPoint": holding.collection_point,
+        "flats": _flats_of(holding),
+        "missedFlats": missed,
     }
 
 
@@ -437,7 +545,7 @@ def match_scan(raw, collector_id: str, day=None, *, user=None) -> dict:
                 "holding": elsewhere.id,
                 "holdingNo": elsewhere.holding_no,
                 "head": elsewhere.owner_name,
-                "road": elsewhere.road.name,
+                "road": elsewhere.road.name if elsewhere.road_id else "",
                 "ward": elsewhere.ward_id,
                 "qr": elsewhere.qr,
             },

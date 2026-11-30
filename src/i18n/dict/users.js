@@ -13,6 +13,7 @@ export default {
     'users.add': 'Add user',
     'users.empty': 'No accounts match this filter.',
     'users.searchPlaceholder': 'Search name, phone, email or NID…',
+    'users.filter.all': 'All',
     'users.allRoles': 'All roles',
     'users.you': 'you',
 
@@ -29,6 +30,7 @@ export default {
     'users.role.supervisor': 'Supervisor',
     'users.role.agency_admin': 'Agency Admin',
     'users.role.super_admin': 'Super Admin',
+    'users.role.data_entry': 'Data Entry Operator',
     'users.role.kcc_viewer': 'City Viewer',
 
     'users.scope.ward': 'Chosen wards',
@@ -111,6 +113,7 @@ export default {
     'users.add': 'ব্যবহারকারী যোগ করুন',
     'users.empty': 'এই ফিল্টারে কোনো অ্যাকাউন্ট নেই।',
     'users.searchPlaceholder': 'নাম, ফোন, ইমেইল বা এনআইডি খুঁজুন…',
+    'users.filter.all': 'সব',
     'users.allRoles': 'সব ভূমিকা',
     'users.you': 'আপনি',
 
@@ -127,6 +130,7 @@ export default {
     'users.role.supervisor': 'সুপারভাইজার',
     'users.role.agency_admin': 'সংস্থা প্রশাসক',
     'users.role.super_admin': 'সুপার প্রশাসক',
+    'users.role.data_entry': 'ডাটা এন্ট্রি অপারেটর',
     'users.role.kcc_viewer': 'সিটি পর্যবেক্ষক',
 
     'users.scope.ward': 'নির্বাচিত ওয়ার্ড',
@@ -140,15 +144,15 @@ export default {
     'users.field.city': 'সিটি',
     'users.allCities': 'সব সিটি',
 
-    'users.active': 'সক্রিয়',
-    'users.inactive': 'নিষ্ক্রিয়',
-    'users.activate': 'সক্রিয় করুন',
-    'users.deactivate': 'নিষ্ক্রিয় করুন',
+    'users.active': 'একটিভ',
+    'users.inactive': 'ইনাক্টিভ',
+    'users.activate': 'একটিভ করুন',
+    'users.deactivate': 'ইনাক্টিভ করুন',
     'users.neverSignedIn': 'কখনো নয়',
 
     'users.stat.total': 'অ্যাকাউন্ট',
     'users.stat.totalSub': 'যারা প্রবেশ করতে পারেন',
-    'users.stat.active': 'সক্রিয়',
+    'users.stat.active': 'একটিভ',
     'users.stat.activeSub': 'আজ প্রবেশ করতে পারবেন',
     'users.stat.admins': 'প্রশাসক',
     'users.stat.adminsSub': 'অ্যাকাউন্ট ও মাস্টার ডেটা পরিচালনা করতে পারেন',

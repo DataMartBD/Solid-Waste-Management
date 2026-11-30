@@ -17,6 +17,7 @@ export const ROLE_HOME = {
   Supervisor: '/app/dashboard',
   'Agency Admin': '/app/dashboard',
   'City Viewer': '/app/city-dashboard',
+  'Data Entry Operator': '/app/holdings',
 }
 
 export const normalizePhone = (phone) => String(phone || '').replace(/\D/g, '').replace(/^88/, '')
@@ -293,6 +294,7 @@ export function AuthProvider({ children }) {
     isSupervisor: user?.roleKey === 'supervisor',
     isCollector: user?.roleKey === 'collector',
     isBillCollector: user?.roleKey === 'bill_collector',
+    isDataEntry: user?.roleKey === 'data_entry',
     canWrite: Boolean(user) && !user.readOnly,
   }), [
     user, ready, signInWithPassword, changePassword,

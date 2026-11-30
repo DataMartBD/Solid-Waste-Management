@@ -28,7 +28,7 @@ from swms.common.scoping import guard_agency
 from swms.common.serializers import NullableDecimal, SwmsModelSerializer
 from swms.fieldops.models import Collector
 
-from .models import FuelLog, FuelType, Maintenance, Van, VehiclePosition
+from .models import NO_KMPL_FUELS, FuelLog, FuelType, Maintenance, Van, VehiclePosition
 
 
 class VanSerializer(SwmsModelSerializer):
@@ -141,9 +141,9 @@ class VanSerializer(SwmsModelSerializer):
         # two fields is still checked against the other.
         fuel = attrs.get("fuel", getattr(self.instance, "fuel", None))
         kmpl = attrs.get("kmpl", getattr(self.instance, "kmpl", None))
-        if fuel == FuelType.ELECTRIC and kmpl is not None:
+        if fuel in NO_KMPL_FUELS and kmpl is not None:
             raise serializers.ValidationError(
-                {"kmpl": "An electric vehicle has no km/L figure — leave it empty."}
+                {"kmpl": "An electric or pedal vehicle has no km/L figure — leave it empty."}
             )
         # A van unloads in its own city: its dumping point must be in its ward's city.
         ward = attrs.get("ward", getattr(self.instance, "ward", None))

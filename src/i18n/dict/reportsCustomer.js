@@ -8,7 +8,7 @@
 
 export default {
   en: {
-    'reportsCustomer.title': 'Customer Reports',
+    'reportsCustomer.title': 'Household Reports',
     'reportsCustomer.subtitle': 'Bill collection and bill status, household by household',
 
     'reportsCustomer.tab.collection': 'Bill collection',
@@ -24,12 +24,12 @@ export default {
     'reportsCustomer.weekLabel': 'Week {week}, {year}',
     'reportsCustomer.chip': '{label} ({count})',
     'reportsCustomer.rows': '{count} rows',
-    'reportsCustomer.empty': 'No customer rows for this selection.',
+    'reportsCustomer.empty': 'No household rows for this selection.',
     'reportsCustomer.searchPlaceholder': 'Search head, holding, road or household ID…',
 
-    'reportsCustomer.collection.title': 'Bill collection, customer-wise',
+    'reportsCustomer.collection.title': 'Bill collection, household-wise',
     'reportsCustomer.collection.subtitle': 'Billed, received and outstanding for each household, on a {mode} basis.',
-    'reportsCustomer.status.title': 'Bill status, customer-wise',
+    'reportsCustomer.status.title': 'Bill status, household-wise',
     'reportsCustomer.status.subtitle': 'Every bill for {period}, settled from what was actually received.',
 
     'reportsCustomer.col.period': 'Period',
@@ -45,7 +45,7 @@ export default {
     'reportsCustomer.col.state': 'Status',
     'reportsCustomer.col.method': 'Method',
 
-    'reportsCustomer.stat.customers': 'Customers',
+    'reportsCustomer.stat.customers': 'Households',
     'reportsCustomer.stat.customersSub': '{count} rows in view',
     'reportsCustomer.stat.billed': 'Billed',
     'reportsCustomer.stat.billedSub': '{count} bills',
@@ -59,12 +59,12 @@ export default {
     'reportsCustomer.stat.billsSub': 'In {period}',
     'reportsCustomer.stat.ofBills': '{count} of {total} bills',
 
-    'reportsCustomer.export.collectionTitle': 'Bill collection by customer — {mode} · {period}',
-    'reportsCustomer.export.statusTitle': 'Bill status by customer — {period}',
+    'reportsCustomer.export.collectionTitle': 'Bill collection by household — {mode} · {period}',
+    'reportsCustomer.export.statusTitle': 'Bill status by household — {period}',
     'reportsCustomer.export.subtitle': '{count} rows · {scope}',
   },
   bn: {
-    'reportsCustomer.title': 'গ্রাহকভিত্তিক রিপোর্ট',
+    'reportsCustomer.title': 'হাউসহোল্ডভিত্তিক রিপোর্ট',
     'reportsCustomer.subtitle': 'হাউসহোল্ডস ধরে ধরে বিল আদায় ও বিলের অবস্থা',
 
     'reportsCustomer.tab.collection': 'বিল আদায়',
@@ -80,12 +80,12 @@ export default {
     'reportsCustomer.weekLabel': 'সপ্তাহ {week}, {year}',
     'reportsCustomer.chip': '{label} ({count})',
     'reportsCustomer.rows': '{count}টি সারি',
-    'reportsCustomer.empty': 'এই নির্বাচনে কোনো গ্রাহক সারি নেই।',
+    'reportsCustomer.empty': 'এই নির্বাচনে কোনো হাউসহোল্ড সারি নেই।',
     'reportsCustomer.searchPlaceholder': 'গৃহকর্তা, হোল্ডিং, সড়ক বা হাউসহোল্ডস আইডি খুঁজুন…',
 
-    'reportsCustomer.collection.title': 'বিল আদায়, গ্রাহকভিত্তিক',
+    'reportsCustomer.collection.title': 'বিল আদায়, হাউসহোল্ডভিত্তিক',
     'reportsCustomer.collection.subtitle': 'প্রতিটি হাউসহোল্ডের বিলকৃত, আদায়কৃত ও বকেয়া — {mode} ভিত্তিতে।',
-    'reportsCustomer.status.title': 'বিলের অবস্থা, গ্রাহকভিত্তিক',
+    'reportsCustomer.status.title': 'বিলের অবস্থা, হাউসহোল্ডভিত্তিক',
     'reportsCustomer.status.subtitle': '{period} মাসের প্রতিটি বিল, প্রকৃত আদায়ের ভিত্তিতে নির্ধারিত।',
 
     'reportsCustomer.col.period': 'সময়কাল',
@@ -101,7 +101,7 @@ export default {
     'reportsCustomer.col.state': 'অবস্থা',
     'reportsCustomer.col.method': 'মাধ্যম',
 
-    'reportsCustomer.stat.customers': 'গ্রাহক',
+    'reportsCustomer.stat.customers': 'হাউসহোল্ড',
     'reportsCustomer.stat.customersSub': 'দৃশ্যমান {count}টি সারি',
     'reportsCustomer.stat.billed': 'বিলকৃত',
     'reportsCustomer.stat.billedSub': '{count}টি বিল',
@@ -115,8 +115,8 @@ export default {
     'reportsCustomer.stat.billsSub': '{period} মাসে',
     'reportsCustomer.stat.ofBills': '{total}টির মধ্যে {count}টি বিল',
 
-    'reportsCustomer.export.collectionTitle': 'গ্রাহকভিত্তিক বিল আদায় — {mode} · {period}',
-    'reportsCustomer.export.statusTitle': 'গ্রাহকভিত্তিক বিলের অবস্থা — {period}',
+    'reportsCustomer.export.collectionTitle': 'হাউসহোল্ডভিত্তিক বিল আদায় — {mode} · {period}',
+    'reportsCustomer.export.statusTitle': 'হাউসহোল্ডভিত্তিক বিলের অবস্থা — {period}',
     'reportsCustomer.export.subtitle': '{count}টি সারি · {scope}',
   },
 }

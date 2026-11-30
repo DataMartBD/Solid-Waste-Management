@@ -45,6 +45,7 @@ export const setup = {
   cities: setupList('/cities/'),
   zones: setupList('/zones/'),
   wards: setupList('/wards/'),
+  roads: setupList('/roads/'),
   dumpingPoints: setupList('/dumping-points/'),
   cityTypes: setupList('/city-types/'),
   agencyTypes: setupList('/agency-types/'),
@@ -179,6 +180,14 @@ export const routes = {
   setStops: (id, stops) => post(`/routes/${id}/stops/`, { stops }),
   addStop: (id, hh) => post(`/routes/${id}/add-stop/`, { hh }),
   removeStop: (id, hh) => post(`/routes/${id}/remove-stop/`, { hh }),
+  // Reorder the stops into a short walk from the buildings' GPS pins.
+  optimise: (id) => post(`/routes/${id}/optimise/`, {}),
+  // One route per road of a ward, filled with its unplanned holdings.
+  fromRoads: (body) => post('/routes/from-roads/', body),
+  // { routeId: { distanceM, estMinutes, windowMinutes, households, collectedPct, … } }
+  health: (params) => get('/routes/health/', params),
+  // { from, to, rows: [{ route, name, due, confirmed, auto, skipped, missed, collectedPct, … }] }
+  performance: (params) => get('/routes/performance/', params),
 }
 
 export const assignments = {
@@ -196,6 +205,8 @@ export const visits = {
   remove: (id) => del(`/visits/${id}/`),
   // Offline queue upload — never rejects the whole batch over one bad row.
   bulk: (rows) => post('/visits/bulk/', { rows }),
+  // A floor-by-floor building collected with some flats left out.
+  flatsMissed: (body) => post('/visits/flats-missed/', body),
   markSynced: (id) => post(`/visits/${id}/sync/`),
 }
 

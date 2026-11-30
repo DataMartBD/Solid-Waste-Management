@@ -120,8 +120,8 @@ describe('Users', () => {
     // The server refuses it; a button that always errors is worse than none.
     render(<Users />)
     await screen.findByText('Farhana Haque')
-    expect(within(rowFor('Farhana Haque')).queryByText('users.deactivate')).toBeNull()
-    expect(within(rowFor('Rafiq Mia')).getByText('users.deactivate')).toBeInTheDocument()
+    expect(within(rowFor('Farhana Haque')).queryByTitle('users.deactivate')).toBeNull()
+    expect(within(rowFor('Rafiq Mia')).getByTitle('users.deactivate')).toBeInTheDocument()
   })
 
   it('creates a user with the password the form was given', async () => {
@@ -199,7 +199,7 @@ describe('Users', () => {
       render(<Users />)
       fireEvent.click(await screen.findByText('users.add'))
       const roles = [...screen.getByLabelText('users.col.role').querySelectorAll('option')].map((o) => o.value)
-      expect(roles).toEqual(['collector', 'bill_collector'])
+      expect(roles).toEqual(['collector', 'bill_collector', 'data_entry'])
       const scopes = [...screen.getByLabelText('users.field.scopeKind').querySelectorAll('option')].map((o) => o.value)
       expect(scopes).toEqual(['ward', 'zone'])
       expect(screen.getByLabelText('Ward 14')).toBeInTheDocument()
@@ -340,14 +340,14 @@ describe('Users', () => {
     fireEvent.click(await screen.findByText('users.add'))
     const roles = [...screen.getByLabelText('users.col.role').querySelectorAll('option')].map((o) => o.value)
     // An agency admin adds field staff only: collectors and supervisors.
-    expect(roles).toEqual(['collector', 'bill_collector', 'supervisor'])
+    expect(roles).toEqual(['collector', 'bill_collector', 'data_entry', 'supervisor'])
   })
 
   it('lets an agency admin edit only collectors and supervisors', async () => {
     render(<Users />)
     await screen.findByText('Rafiq Mia')
     // Their own row (Farhana, agency admin) and the collector: two edit links,
-    // but no deactivate link on another agency admin.
+    // but no status toggle on another agency admin.
     expect(screen.getAllByText('common.edit')).toHaveLength(2)
   })
 
@@ -423,10 +423,24 @@ describe('Users', () => {
   })
 
   it('deactivates from the row and reloads', async () => {
+    const ask = vi.spyOn(window, 'confirm').mockReturnValue(true)
     render(<Users />)
     await screen.findByText('Rafiq Mia')
-    fireEvent.click(within(rowFor('Rafiq Mia')).getByText('users.deactivate'))
+    fireEvent.click(within(rowFor('Rafiq Mia')).getByTitle('users.deactivate'))
+    expect(ask).toHaveBeenCalledWith(expect.stringContaining('common.confirmMakeInactive'))
     await waitFor(() => expect(deactivate).toHaveBeenCalledWith(2))
     expect(list).toHaveBeenCalledTimes(2)
+    ask.mockRestore()
+  })
+
+  it('leaves the account alone when the confirmation is cancelled', async () => {
+    const ask = vi.spyOn(window, 'confirm').mockReturnValue(false)
+    render(<Users />)
+    await screen.findByText('Rafiq Mia')
+    fireEvent.click(within(rowFor('Rafiq Mia')).getByTitle('users.deactivate'))
+    expect(ask).toHaveBeenCalled()
+    expect(deactivate).not.toHaveBeenCalled()
+    expect(list).toHaveBeenCalledTimes(1)
+    ask.mockRestore()
   })
 })

@@ -62,6 +62,21 @@ class CollectionPoint(models.TextChoices):
     BOTH = "both", "Both"
 
 
+class Payer(models.TextChoices):
+    """Who settles the bill of a building whose flats are registered.
+
+    * building — one payer (owner, manager, committee) for the whole bill;
+    * flats    — each flat pays its own share: the bill carries one line per
+      flat (plus the building part of a "both" holding), and a payment is
+      taken against one line.
+
+    A single-point building has no flats, so it is always "building".
+    """
+
+    BUILDING = "building", "Building pays"
+    FLATS = "flats", "Each flat pays"
+
+
 class Occupancy(models.TextChoices):
     """Whether the customer lives in their own flat or rents it."""
 
@@ -106,7 +121,11 @@ class Holding(TextKeyModel):
     thana = models.CharField(max_length=96, blank=True, help_text="Thana / upazila")
 
     ward = models.ForeignKey("catalog.Ward", on_delete=models.PROTECT, related_name="holdings")
-    road = models.ForeignKey("catalog.Road", on_delete=models.PROTECT, related_name="holdings")
+    #: Optional: a holding whose road was removed keeps its ward and waits for
+    #: someone to pick a road again.
+    road = models.ForeignKey(
+        "catalog.Road", on_delete=models.PROTECT, related_name="holdings", null=True, blank=True
+    )
     #: The lane or alley inside the road (গলি), typed by hand.
     lane = models.CharField(max_length=120, blank=True)
     holding_no = models.CharField(max_length=24, help_text="Holding number, e.g. 142/B")
@@ -131,6 +150,15 @@ class Holding(TextKeyModel):
     owner_phone = models.CharField(max_length=20, blank=True)
     collection_point = models.CharField(
         max_length=8, choices=CollectionPoint.choices, default=CollectionPoint.SINGLE
+    )
+    payer = models.CharField(
+        max_length=8, choices=Payer.choices, default=Payer.BUILDING,
+        db_default=Payer.BUILDING,
+    )
+    #: Who registered the building. A Data Entry Operator sees and edits only
+    #: the holdings they entered themselves.
+    created_by = models.ForeignKey(
+        "accounts.User", null=True, blank=True, on_delete=models.SET_NULL, related_name="+",
     )
 
     address = models.CharField(max_length=200, blank=True)
@@ -233,12 +261,17 @@ class Holding(TextKeyModel):
         super().save(*args, **kwargs)
 
     def default_address(self) -> str:
-        parts = [f"Holding {self.holding_no}", self.lane.strip(), self.road.name]
+        parts = [f"Holding {self.holding_no}", self.lane.strip(), self.road.name if self.road_id else ""]
         return ", ".join(p for p in parts if p)
 
     @property
     def is_single_point(self) -> bool:
         return self.collection_point == CollectionPoint.SINGLE
+
+    @property
+    def bills_per_flat(self) -> bool:
+        """Each flat pays its own share — only where flats are registered."""
+        return self.payer == Payer.FLATS and not self.is_single_point
 
     @property
     def active_household_count(self) -> int:
@@ -360,7 +393,9 @@ class LocatableHolding(TextKeyModel):
     """
 
     ward = models.ForeignKey("catalog.Ward", on_delete=models.PROTECT, related_name="+")
-    road = models.ForeignKey("catalog.Road", on_delete=models.PROTECT, related_name="+")
+    road = models.ForeignKey(
+        "catalog.Road", on_delete=models.PROTECT, related_name="+", null=True, blank=True
+    )
     holding_no = models.CharField(max_length=24, help_text="Holding number, e.g. 142/B")
     head = models.CharField(max_length=120, help_text="Customer name")
     phone = models.CharField(max_length=20, blank=True)

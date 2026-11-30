@@ -126,10 +126,66 @@ class Bill(TextKeyModel):
         return state
 
 
+class BillLine(models.Model):
+    """One flat's share of a building's bill (or the building part of a "both").
+
+    Only bills of holdings whose flats pay for themselves have lines; their
+    amounts add up to the bill's. A payment on such a bill names its line, so
+    each flat's balance is known while the building keeps one bill, one status
+    and one place in every report.
+    """
+
+    FLAT = "flat"
+    BUILDING = "building"
+
+    bill = models.ForeignKey(Bill, on_delete=models.CASCADE, related_name="lines")
+    #: Empty for the building part of a "both" holding.
+    household = models.ForeignKey(
+        "customers.Household", null=True, blank=True, on_delete=models.PROTECT,
+        related_name="bill_lines",
+    )
+    #: The flat number as it was when billed, kept if the flat is renumbered.
+    label = models.CharField(max_length=40, blank=True)
+    amount = models.PositiveIntegerField(help_text="BDT")
+
+    class Meta:
+        db_table = "bill_line"
+        ordering = ["bill_id", "id"]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["bill", "household"], name="bill_line_one_per_flat",
+                condition=models.Q(household__isnull=False),
+            ),
+            models.UniqueConstraint(
+                fields=["bill"], name="bill_line_one_building_part",
+                condition=models.Q(household__isnull=True),
+            ),
+        ]
+
+    def __str__(self) -> str:
+        return f"{self.bill_id} · {self.label or 'building'} — {self.amount} BDT"
+
+    @property
+    def kind(self) -> str:
+        return self.FLAT if self.household_id else self.BUILDING
+
+    @property
+    def received(self) -> int:
+        return sum(p.amount for p in self.payments.all())
+
+    @property
+    def outstanding(self) -> int:
+        return max(self.amount - self.received, 0)
+
+
 class Payment(TextKeyModel):
     """Money received against a bill. Id: 'PAY-2026-07-00042'."""
 
     bill = models.ForeignKey(Bill, on_delete=models.CASCADE, related_name="payments")
+    #: The flat this money is from, on a bill each flat pays its own share of.
+    line = models.ForeignKey(
+        BillLine, null=True, blank=True, on_delete=models.CASCADE, related_name="payments"
+    )
     holding = models.ForeignKey(
         "customers.Holding", on_delete=models.CASCADE, related_name="payments"
     )

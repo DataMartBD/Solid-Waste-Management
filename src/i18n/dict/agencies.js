@@ -73,6 +73,8 @@ export default {
     // Remittance — the agency handing collected charges to KCC.
     'agencies.remitTitle': 'Cash position & remittance',
     'agencies.recordRemittance': 'Record remittance',
+    'agencies.makeActive': 'Click to make active',
+    'agencies.makeSuspended': 'Click to suspend (inactive)',
     'agencies.period': 'Month being settled',
     'agencies.collected': 'Collected',
     'agencies.deposited': 'Deposited',
@@ -156,6 +158,8 @@ export default {
 
     'agencies.remitTitle': 'নগদ অবস্থা ও জমা',
     'agencies.recordRemittance': 'কেসিসিতে জমা দাখিল করুন',
+    'agencies.makeActive': 'একটিভ করতে ক্লিক করুন',
+    'agencies.makeSuspended': 'স্থগিত (ইনাক্টিভ) করতে ক্লিক করুন',
     'agencies.period': 'যে মাসের হিসাব',
     'agencies.collected': 'আদায়কৃত',
     'agencies.deposited': 'এজেন্সিতে জমা',

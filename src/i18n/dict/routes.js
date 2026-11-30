@@ -3,6 +3,11 @@
 
 export default {
   en: {
+    'routes.pace.notStarted': 'Not started',
+    'routes.pace.late': 'Started {minutes} min late',
+    'routes.pace.overdue': 'Window over · {count} stops left',
+    'routes.pace.outOfOrder': '{count} stops out of order',
+    'routes.pace.outOfOrderHint': 'Visited before a stop that comes earlier in the planned order',
     'routes.title': 'Routes',
     'routes.subtitle': 'Progressive collection — visited vs pending households, live from scan events',
 
@@ -45,6 +50,11 @@ export default {
     'routes.mapCaptionUnassigned': '{route} · no collector assigned · solid = collected, dashed = still to collect',
   },
   bn: {
+    'routes.pace.notStarted': 'শুরু হয়নি',
+    'routes.pace.late': '{minutes} মিনিট দেরিতে শুরু',
+    'routes.pace.overdue': 'সময় শেষ · {count}টি স্টপ বাকি',
+    'routes.pace.outOfOrder': '{count}টি স্টপ ক্রমের বাইরে',
+    'routes.pace.outOfOrderHint': 'পরিকল্পিত ক্রমে আগের কোনো স্টপের আগে ভিজিট হয়েছে',
     'routes.title': 'রুট',
     'routes.subtitle': 'ধারাবাহিক সংগ্রহ — সংগ্রহ হওয়া ও বাকি থাকা বাড়ি, স্ক্যানের তথ্য থেকে সরাসরি',
 

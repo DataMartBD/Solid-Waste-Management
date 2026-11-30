@@ -60,6 +60,7 @@ export default function Collection() {
   const [q, setQ] = useState('')
   const [scanning, setScanning] = useState(false)
   const [skipping, setSkipping] = useState(null)
+  const [flatsFor, setFlatsFor] = useState(null) // stop whose missed flats are being picked
   const [flash, setFlash] = useState(null) // { tone, text }
   // Stops with a write in flight. The GPS read takes up to 2.5s, during which
   // the row still showed "Collect" — a second tap wrote a second visit record.
@@ -164,6 +165,26 @@ export default function Collection() {
     }
   }, [act, api, loadRound, working])
 
+  // Floor-by-floor: the building is collected, and only the flats left out are named.
+  async function saveFlats(stop, body) {
+    if (working.has(stop.holding)) return
+    setWorking((prev) => new Set(prev).add(stop.holding))
+    try {
+      const where = await readPosition()
+      const res = await act(
+        api.visits.flatsMissed({ holding: stop.holding, ...where, ...body }),
+        { refresh: ['visits'] },
+      )
+      if (!res.ok) { setFlash({ tone: 'bad', text: errorText(res.error) }); return }
+      setFlatsFor(null)
+      const count = (body.households || []).length + (body.building ? 1 : 0)
+      setFlash({ tone: 'ok', text: t('collection.flats.saved', { holding: digits(stop.holdingNo), count: n(count) }) })
+      await loadRound()
+    } finally {
+      setWorking((prev) => { const next = new Set(prev); next.delete(stop.holding); return next })
+    }
+  }
+
   async function collect(stop, source = 'manual') {
     const res = await record(stop, VISIT_STATUS.collected, { source })
     if (!res?.ok) return
@@ -253,7 +274,7 @@ export default function Collection() {
         </>}
       />
 
-      <div className="stat-grid" style={{ marginBottom: 20 }}>
+      <div className="stat-grid stat-compact" style={{ marginBottom: 20 }}>
         <StatCard icon={<IconRoute size={18} />} label={t('collection.stat.stops')} value={n(counts.all)}
           sub={routeSummary} />
         <StatCard icon={<IconCheck size={18} />} tone="ok" label={t('collection.stat.collected')} value={n(counts.collected)}
@@ -334,6 +355,8 @@ export default function Collection() {
                   {g.stops.map((s) => {
                     const done = s.visitStatus === VISIT_STATUS.collected
                     const busy = working.has(s.holding)
+                    const byFlat = (s.flats || []).length > 0
+                    const missed = s.missedFlats || []
                     return (
                       <tr key={s.holding}>
                         <td>
@@ -354,16 +377,29 @@ export default function Collection() {
                         <td>
                           <div className="row gap-8 wrap">
                             <Status value={s.visitStatus} />
+                            {done && missed.length > 0 && (
+                              <span className="badge badge-warn" title={missed.map((m) => flatName(s, m.household, t)).join(', ')}>
+                                {t('collection.flats.partly', { count: n(missed.length) })}
+                              </span>
+                            )}
                             {s.synced === false && <span className="badge badge-info"><span className="dot" />{t('collection.queued')}</span>}
                           </div>
                         </td>
                         <td>
                           <div className="row gap-8" style={{ justifyContent: 'flex-end' }}>
                             {done ? (
-                              <button className="btn btn-ghost btn-sm" disabled={busy} onClick={() => undo(s)}>{t('collection.action.undo')}</button>
+                              <>
+                                {byFlat && (
+                                  <button className="btn btn-ghost btn-sm" disabled={busy} onClick={() => setFlatsFor(s)}>{t('collection.flats.edit')}</button>
+                                )}
+                                <button className="btn btn-ghost btn-sm" disabled={busy} onClick={() => undo(s)}>{t('collection.action.undo')}</button>
+                              </>
                             ) : (
                               <>
                                 <button className="btn btn-ghost btn-sm" disabled={busy} onClick={() => setSkipping(s)}>{t('collection.action.skip')}</button>
+                                {byFlat && (
+                                  <button className="btn btn-ghost btn-sm" disabled={busy} onClick={() => setFlatsFor(s)}>{t('collection.flats.someMissed')}</button>
+                                )}
                                 <button className="btn btn-primary btn-sm" disabled={busy} onClick={() => collect(s)}>
                                   <IconCheck size={14} /> {t('collection.action.collect')}
                                 </button>
@@ -393,6 +429,15 @@ export default function Collection() {
         <ScanModal
           onClose={() => setScanning(false)}
           onDetect={onDetect}
+        />
+      )}
+
+      {flatsFor && (
+        <FlatsModal
+          stop={flatsFor}
+          busy={working.has(flatsFor.holding)}
+          onClose={() => setFlatsFor(null)}
+          onConfirm={(body) => saveFlats(flatsFor, body)}
         />
       )}
 
@@ -438,6 +483,83 @@ function ScanModal({ onClose, onDetect }) {
           </button>
         </ModalActions>
       </form>
+    </Modal>
+  )
+}
+
+// A flat's name on the round: "Flat 2A", or the building part of a "both".
+function flatName(stop, household, t) {
+  if (!household) return t('collection.flats.building')
+  const flat = (stop.flats || []).find((f) => f.id === household)
+  return t('collection.flats.flat', { unit: flat?.unit || flat?.head || household })
+}
+
+// Tick only the flats left out; everything else in the building counts as collected.
+function FlatsModal({ stop, busy, onClose, onConfirm }) {
+  const { t } = useLang()
+  const mine = (stop.missedFlats || []).filter((m) => m.source !== 'complaint')
+  const fromComplaint = new Set((stop.missedFlats || []).filter((m) => m.source === 'complaint').map((m) => m.household))
+  const [picked, setPicked] = useState(() => new Set(mine.filter((m) => m.household).map((m) => m.household)))
+  const [building, setBuilding] = useState(() => mine.some((m) => !m.household))
+  const [reason, setReason] = useState(mine[0]?.reason || SKIP_REASONS[0])
+  const floors = useMemo(() => {
+    const groups = new Map()
+    for (const f of stop.flats || []) {
+      const key = f.floor || ''
+      if (!groups.has(key)) groups.set(key, [])
+      groups.get(key).push(f)
+    }
+    return [...groups.entries()]
+  }, [stop.flats])
+  const both = stop.collectionPoint === 'both'
+
+  function toggle(id) {
+    setPicked((cur) => {
+      const next = new Set(cur)
+      if (next.has(id)) next.delete(id)
+      else next.add(id)
+      return next
+    })
+  }
+
+  return (
+    <Modal title={t('collection.flats.title')} subtitle={`${stop.head} · ${stop.holdingNo}`} onClose={onClose} width={480}>
+      <div className="tiny muted" style={{ marginBottom: 12 }}>{t('collection.flats.hint')}</div>
+      {both && (
+        <label className="row gap-8" style={{ marginBottom: 10 }}>
+          <input type="checkbox" checked={building} disabled={busy} onChange={(e) => setBuilding(e.target.checked)} />
+          <span>{t('collection.flats.building')}</span>
+        </label>
+      )}
+      {floors.map(([floor, flats]) => (
+        <div key={floor || '-'} style={{ marginBottom: 10 }}>
+          <div className="tiny muted-3" style={{ fontWeight: 700, marginBottom: 4 }}>
+            {floor ? t('collection.flats.floor', { floor }) : t('collection.flats.noFloor')}
+          </div>
+          <div className="row gap-16 wrap">
+            {flats.map((f) => (
+              <label key={f.id} className="row gap-8">
+                <input type="checkbox" checked={picked.has(f.id) || fromComplaint.has(f.id)}
+                  disabled={busy || fromComplaint.has(f.id)} onChange={() => toggle(f.id)} />
+                <span>{t('collection.flats.flat', { unit: f.unit || f.head })}</span>
+                {fromComplaint.has(f.id) && <span className="tiny muted-3">{t('collection.flats.byComplaint')}</span>}
+              </label>
+            ))}
+          </div>
+        </div>
+      ))}
+      <Field
+        label={t('collection.skipReason')}
+        as="select" value={reason} disabled={busy} onChange={(e) => setReason(e.target.value)}
+        options={SKIP_REASONS.map((r) => ({ value: r, label: t(`collection.skip.${r}`) }))}
+      />
+      <ModalActions>
+        <button type="button" className="btn btn-ghost" onClick={onClose}>{t('common.cancel')}</button>
+        <button type="button" className="btn btn-primary" disabled={busy}
+          onClick={() => onConfirm({ households: [...picked], building, reason })}>
+          {busy ? <span className="spinner" /> : t('collection.flats.confirm', { count: picked.size + (building ? 1 : 0) })}
+        </button>
+      </ModalActions>
     </Modal>
   )
 }

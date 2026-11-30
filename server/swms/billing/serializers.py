@@ -26,7 +26,7 @@ from swms.common.serializers import SwmsModelSerializer
 from swms.customers.models import Holding
 from swms.fieldops.models import Collector
 
-from .models import Bill, BillingRun, Deposit, Payment, Remittance
+from .models import Bill, BillLine, BillingRun, Deposit, Payment, Remittance
 from .services import settlement_state
 
 
@@ -82,12 +82,17 @@ class PaymentSerializer(SwmsModelSerializer):
     #: Read-only: set by handing the cash in (`POST /deposits/record/`).
     deposit = serializers.CharField(source="deposit_id", read_only=True)
     period = serializers.CharField(read_only=True, help_text="Month the money was taken in")
+    #: The flat the money is from, on a bill each flat pays its own share of.
+    line = serializers.PrimaryKeyRelatedField(
+        queryset=BillLine.objects.all(), required=False, allow_null=True
+    )
 
     class Meta:
         model = Payment
         fields = [
             "id",
             "bill",
+            "line",
             "holding",
             "collector",
             "amount",
@@ -107,7 +112,56 @@ class PaymentSerializer(SwmsModelSerializer):
         _validate_amount_against_bill(
             bill, amount, exclude_payment_id=self.instance.pk if self.instance else None
         )
+        if self.instance is None and bill is not None:
+            from .services import resolve_line
+
+            line = resolve_line(bill, attrs.get("line"))
+            if line is not None and amount > line.outstanding:
+                raise serializers.ValidationError(
+                    {"amount": f"{amount} BDT exceeds the {line.outstanding} BDT this flat still owes."}
+                )
+            attrs["line"] = line
         return attrs
+
+
+class BillLineSerializer(serializers.ModelSerializer):
+    """One flat's share of a bill, and what that flat has paid on it."""
+
+    kind = serializers.CharField(read_only=True)
+    household = serializers.CharField(source="household_id", read_only=True, allow_null=True)
+    unit = serializers.SerializerMethodField()
+    floor = serializers.SerializerMethodField()
+    head = serializers.SerializerMethodField()
+    phone = serializers.SerializerMethodField()
+    received = serializers.SerializerMethodField()
+    outstanding = serializers.SerializerMethodField()
+    settlement = serializers.SerializerMethodField()
+
+    class Meta:
+        model = BillLine
+        fields = ["id", "kind", "household", "label", "unit", "floor", "head", "phone",
+                  "amount", "received", "outstanding", "settlement"]
+
+    def get_unit(self, obj):
+        return obj.household.unit if obj.household_id else ""
+
+    def get_floor(self, obj):
+        return obj.household.floor if obj.household_id else ""
+
+    def get_head(self, obj):
+        return obj.household.head if obj.household_id else ""
+
+    def get_phone(self, obj):
+        return obj.household.phone if obj.household_id else ""
+
+    def get_received(self, obj) -> int:
+        return obj.received
+
+    def get_outstanding(self, obj) -> int:
+        return obj.outstanding
+
+    def get_settlement(self, obj) -> str:
+        return settlement_state(obj.amount, obj.received, obj.bill.due_on)
 
 
 class BillSerializer(SwmsModelSerializer):
@@ -139,6 +193,9 @@ class BillSerializer(SwmsModelSerializer):
     outstanding = serializers.SerializerMethodField()
     settlement = serializers.SerializerMethodField()
     payments = PaymentSerializer(many=True, read_only=True)
+    #: Who settles it: "flats" when each flat pays its own line.
+    payer = serializers.SerializerMethodField()
+    lines = BillLineSerializer(many=True, read_only=True)
 
     class Meta:
         model = Bill
@@ -159,8 +216,13 @@ class BillSerializer(SwmsModelSerializer):
             "outstanding",
             "settlement",
             "payments",
+            "payer",
+            "lines",
         ]
         read_only_fields = ["id"]
+
+    def get_payer(self, obj) -> str:
+        return "flats" if obj.lines.all() else "building"
 
     # `BillViewSet` annotates `paid_total` with a subquery, so a list of 500 bills
     # costs one query instead of 500. The model properties stay as the fallback
@@ -265,6 +327,8 @@ class RecordPaymentSerializer(serializers.Serializer):
     collector = serializers.PrimaryKeyRelatedField(
         queryset=Collector.objects.all(), required=False, allow_null=True
     )
+    #: Which flat's share this pays — required on a bill each flat pays its part of.
+    line = serializers.IntegerField(required=False, allow_null=True)
 
     def validate_collector(self, collector):
         if collector is not None:

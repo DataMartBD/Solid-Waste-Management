@@ -175,7 +175,7 @@ def open_complaint(*, user=None, note: str = "", **fields) -> Complaint:
     complaint = Complaint(**fields)
     complaint.save()
     if complaint.missed_on:
-        record_missed(complaint.holding, complaint.missed_on)
+        record_missed(complaint.holding, complaint.missed_on, household_id=complaint.household_id)
 
     # An unauthenticated ticket came in over SMS or the citizen app, so it is
     # signed with the channel rather than 'System'.
@@ -191,7 +191,37 @@ def open_complaint(*, user=None, note: str = "", **fields) -> Complaint:
     )
 
     _broadcast(complaint, COMPLAINT_OPENED)
+
+    # A missed pickup belongs to whoever walks that building's route: hand it to
+    # them straight away unless somebody already named a collector.
+    if complaint.type == ComplaintType.MISSED_COLLECTION and complaint.assigned_id is None:
+        route_collector = _route_collector(complaint.holding)
+        if route_collector is not None:
+            collector, route = route_collector
+            assign(
+                complaint, collector, user=user,
+                note=f"Auto-assigned to {collector.name}, who walks {route.name}",
+            )
     return complaint
+
+
+def _route_collector(holding):
+    """(collector, route) for the active collector walking `holding`'s route, or None."""
+    from swms.fieldops.models import AssignmentRoute
+
+    stop = getattr(holding, "route_stop", None)
+    if stop is None:
+        return None
+    link = (
+        AssignmentRoute.objects.filter(
+            route_id=stop.route_id, assignment__active=True, assignment__collector__active=True,
+        )
+        .select_related("assignment__collector", "route")
+        .first()
+    )
+    if link is None:
+        return None
+    return link.assignment.collector, link.route
 
 
 @transaction.atomic

@@ -178,6 +178,8 @@ class Road(models.Model):
     id = models.BigAutoField(primary_key=True)
     ward = models.ForeignKey(Ward, on_delete=models.CASCADE, related_name="roads")
     name = models.CharField(max_length=120)
+    #: Shown when the app is in Bangla; empty falls back to `name`.
+    name_bn = models.CharField(max_length=120, blank=True, db_default="")
     sort_order = models.PositiveSmallIntegerField(default=0)
     active = models.BooleanField(default=True)
 

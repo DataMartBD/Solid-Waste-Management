@@ -154,8 +154,31 @@ class BlockSerializer(serializers.ModelSerializer):
 
 
 class RoadSerializer(serializers.ModelSerializer):
-    ward = serializers.CharField(source="ward_id")
+    """Setup list: the roads of a ward, in the order the holding form offers them."""
+
+    ward = serializers.PrimaryKeyRelatedField(queryset=Ward.objects.all())
+    nameBn = serializers.CharField(source="name_bn", required=False, allow_blank=True, max_length=120)
+    sortOrder = serializers.IntegerField(source="sort_order", required=False, min_value=0, max_value=32767)
+    #: The ward's city, for the Setup list's City column and filter.
+    city = serializers.CharField(source="ward.zone.city_id", read_only=True, default="")
 
     class Meta:
         model = Road
-        fields = ["id", "ward", "name"]
+        fields = ["id", "ward", "city", "name", "nameBn", "sortOrder", "active"]
+
+    def validate_name(self, value):
+        value = " ".join(value.split())
+        if not value:
+            raise serializers.ValidationError("A road name is required.")
+        return value
+
+    def validate(self, attrs):
+        attrs = super().validate(attrs)
+        ward = attrs.get("ward", getattr(self.instance, "ward", None))
+        name = attrs.get("name", getattr(self.instance, "name", ""))
+        clash = Road.objects.filter(ward=ward, name__iexact=name)
+        if self.instance is not None:
+            clash = clash.exclude(pk=self.instance.pk)
+        if clash.exists():
+            raise serializers.ValidationError({"name": "This ward already has a road with this name."})
+        return attrs

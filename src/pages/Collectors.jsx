@@ -104,11 +104,16 @@ export default function Collectors() {
     next.delete('open')
     setParams(next, { replace: true })
   }, [openParam, collectors, params, setParams])
+  // '', 'active' or 'inactive'.
+  const [activeFilter, setActiveFilter] = useState('')
+  const activeCount = collectors.filter((c) => c.active !== false).length
   const shown = useMemo(() => {
     const q = fold(query).trim()
-    if (!q) return collectors
-    return collectors.filter((c) => fold([c.name, c.dspId, c.phone].filter(Boolean).join(' ')).includes(q))
-  }, [collectors, query])
+    const byStatus = activeFilter
+      ? collectors.filter((c) => (c.active !== false) === (activeFilter === 'active')) : collectors
+    if (!q) return byStatus
+    return byStatus.filter((c) => fold([c.name, c.dspId, c.phone].filter(Boolean).join(' ')).includes(q))
+  }, [collectors, query, activeFilter])
 
   const active = collectors.filter((c) => c.attendance === 'checked_in').length
   const licenceSoon = collectors.filter((c) => {
@@ -144,6 +149,14 @@ export default function Collectors() {
     setNote(result.ok
       ? { tone: 'ok', text: t('collectors.metricsRefreshed', { count: n(result.data?.updated || 0), days: n(METRICS_WINDOW_DAYS) }) }
       : { tone: 'bad', text: result.error?.detail || t('collectors.saveFailed') })
+  }
+
+  async function toggleActive(c) {
+    if (!window.confirm(t(c.active === false ? 'common.confirmMakeActive' : 'common.confirmMakeInactive', { name: c.name }))) return
+    setBusy(true)
+    const result = await update('collectors', c.id, { active: c.active === false })
+    setBusy(false)
+    if (!result.ok) setNote({ tone: 'bad', text: result.error?.detail || t('collectors.saveFailed') })
   }
 
   async function removeCollector(c) {
@@ -183,7 +196,7 @@ export default function Collectors() {
         </div>
       )}
 
-      <div className="stat-grid" style={{ marginBottom: 20 }}>
+      <div className="stat-grid stat-compact" style={{ marginBottom: 20 }}>
         <StatCard icon={<IconUsers size={18} />} label={t('collectors.stat.totalDsps')} value={n(collectors.length)} sub={t('collectors.stat.totalDspsSub')} />
         <StatCard icon={<IconCheck size={18} />} tone="ok" label={t('collectors.stat.checkedIn')} value={n(active)} sub={t('collectors.stat.checkedInSub', { count: n(collectors.length) })} progress={collectors.length ? (active / collectors.length) * 100 : 0} />
         <StatCard icon={<IconAlert size={18} />} tone="warn" label={t('collectors.stat.licenceDue')} value={n(licenceSoon)} sub={t('collectors.stat.licenceDueSub', { days: n(LICENCE_WINDOW_DAYS) })} />
@@ -196,6 +209,16 @@ export default function Collectors() {
           <input placeholder={t('collectors.searchPlaceholder')} aria-label={t('collectors.searchPlaceholder')}
             value={query} onChange={(e) => setQuery(e.target.value)} />
         </div>
+        <div className="seg">
+          {[
+            ['', `${t('collectors.filter.all')} (${n(collectors.length)})`],
+            ['active', `${t('collectors.filter.active')} (${n(activeCount)})`],
+            ['inactive', `${t('collectors.filter.inactive')} (${n(collectors.length - activeCount)})`],
+          ].map(([k, l]) => (
+            <button key={k || 'all'} type="button" className={activeFilter === k ? 'on' : ''}
+              onClick={() => setActiveFilter(k)}>{l}</button>
+          ))}
+        </div>
         <div className="grow" />
         <span className="tiny muted">{t('common.shown', { count: n(shown.length) })}</span>
       </div>
@@ -204,7 +227,7 @@ export default function Collectors() {
         <div className="table-wrap">
           <table className="data">
             <thead>
-              <tr><th>{t('collectors.th.collector')}</th><th>{t('collectors.th.dspId')}</th><th>{t('collectors.field.agency')}</th><th>{t('holdings.district')}</th><th>{t('holdings.city')}</th><th>{t('collectors.th.zone')}</th><th>{t('collectors.th.van')}</th><th>{t('collectors.th.routes')}</th><th>{t('collectors.th.licenceExp')}</th><th>{t('collectors.th.coverage')}</th><th>{t('collectors.th.onTime')}</th><th>{t('collectors.th.attendance')}</th><th></th></tr>
+              <tr><th>{t('collectors.th.collector')}</th><th>{t('collectors.th.dspId')}</th><th>{t('collectors.field.agency')}</th><th>{t('holdings.district')}</th><th>{t('holdings.city')}</th><th>{t('collectors.th.zone')}</th><th>{t('collectors.th.van')}</th><th>{t('collectors.th.routes')}</th><th>{t('collectors.th.licenceExp')}</th><th>{t('collectors.th.coverage')}</th><th>{t('collectors.th.onTime')}</th><th>{t('collectors.th.attendance')}</th><th>{t('collectors.th.status')}</th><th></th></tr>
             </thead>
             <tbody>
               {shown.map((c) => {
@@ -234,6 +257,17 @@ export default function Collectors() {
                     <td><div className="row gap-8"><div className="mini-bar"><i style={{ width: `${c.coverage || 0}%` }} /></div><span className="tiny mono">{percent(c.coverage || 0)}</span></div></td>
                     <td className="mono">{percent(c.onTime || 0)}</td>
                     <td><Status value={c.attendance} /></td>
+                    <td>
+                      {/* One click flips the collector between active and inactive. */}
+                      <button type="button" aria-pressed={c.active !== false} disabled={busy}
+                        title={t(c.active !== false ? 'collectors.makeInactive' : 'collectors.makeActive')}
+                        onClick={() => toggleActive(c)}
+                        style={{ background: 'none', border: 0, padding: 0, cursor: 'pointer' }}>
+                        <span className={`badge ${c.active !== false ? 'badge-ok' : 'badge-muted'}`}>
+                          <span className="dot" />{t(c.active !== false ? 'status.active' : 'status.inactive')}
+                        </span>
+                      </button>
+                    </td>
                     <td>
                       <div className="row" style={{ gap: 2 }}>
                         <button className="act-btn" title={t('common.details')} onClick={() => setSelected(c)}><IconEye size={16} /></button>

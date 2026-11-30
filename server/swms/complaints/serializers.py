@@ -112,7 +112,7 @@ class ComplaintSerializer(SwmsModelSerializer):
     # there is one, else the holding owner's.
     holdingNo = serializers.CharField(source="holding.holding_no", read_only=True)
     head = serializers.SerializerMethodField()
-    road = serializers.CharField(source="holding.road.name", read_only=True)
+    road = serializers.CharField(source="holding.road.name", read_only=True, default="")
     phone = serializers.SerializerMethodField()
     #: The number a citizen reported from (the citizen portal stamps it).
     reporterPhone = serializers.CharField(source="reporter_phone", read_only=True)

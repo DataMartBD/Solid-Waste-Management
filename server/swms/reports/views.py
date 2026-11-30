@@ -333,7 +333,7 @@ def customer_collection(request):
     )
     return _respond(
         request,
-        title="Customer collection",
+        title="Household collection",
         columns=columns_from(
             [
                 ("period", "Period"),
@@ -364,7 +364,7 @@ def customer_bill_status(request):
         agency_id=_agency_scope(request))
     return _respond(
         request,
-        title="Customer bill status",
+        title="Household bill status",
         columns=[
             Column("bill", "Bill"),
             Column("holding", "Holding ID"),

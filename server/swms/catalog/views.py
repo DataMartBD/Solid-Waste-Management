@@ -134,7 +134,14 @@ def catalog_bundle(request):
         "zones": ZoneSerializer(Zone.objects.all(), many=True).data,
         "wards": WardSerializer(ward_rows, many=True).data,
         # The Households form indexes roads by ward, exactly as roadsByWard did.
-        "roadsByWard": {ward.id: [road.name for road in ward.roads.all()] for ward in ward_rows},
+        "roadsByWard": {
+            ward.id: [road.name for road in ward.roads.all() if road.active] for ward in ward_rows
+        },
+        # A road's Bangla name by its (English) name, for display in Bangla.
+        "roadNamesBn": {
+            road.name: road.name_bn
+            for ward in ward_rows for road in ward.roads.all() if road.name_bn
+        },
         # National geography, above the city's own wards: the holding form asks
         # for a district and the thana within it.
         "districts": districts,
@@ -188,11 +195,13 @@ class BlockViewSet(SwmsModelViewSet):
 
 
 class RoadViewSet(SwmsModelViewSet):
-    queryset = Road.objects.select_related("ward").all()
+    """Setup list: each ward's roads — the holding form's Road dropdown."""
+
+    queryset = Road.objects.select_related("ward", "ward__zone").all()
     serializer_class = RoadSerializer
     write_roles = SUPER_ADMINS
-    filterset_fields = ["ward", "active"]
-    search_fields = ["name"]
+    filterset_fields = {"ward": ["exact"], "active": ["exact"], "ward__zone__city": ["exact"]}
+    search_fields = ["name", "name_bn"]
 
 
 class TierViewSet(SwmsModelViewSet):

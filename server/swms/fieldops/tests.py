@@ -529,3 +529,363 @@ class CollectorWardsApiTests(TestCase):
         self.assertEqual(response.status_code, 200, response.json())
         self.assertEqual(response.json()["zone"], "W-2")
         self.assertEqual(response.json()["wards"], ["W-2"])
+
+
+class RoutePlanningPhaseOneTests(FieldOpsData):
+    """Routes from roads, GPS ordering and the route health figures."""
+
+    def setUp(self):
+        self.admin = User.objects.create_user(
+            phone="01900445511", name="Planner", role=Role.SUPER_ADMIN, scope_kind=ScopeKind.CITY,
+        )
+        self.client = APIClient()
+        self.client.force_authenticate(self.admin)
+
+    def pinned(self, holding_no, lat, lng, **kwargs):
+        holding = self.make_holding(holding_no, **kwargs)
+        holding.lat, holding.lng = lat, lng
+        holding.save(update_fields=["lat", "lng"])
+        return holding
+
+    def test_best_order_walks_a_street_end_to_end(self):
+        from .planning import best_order
+
+        # Five buildings along a line, given scrambled.
+        points = {"c": (22.0, 89.002), "a": (22.0, 89.000), "e": (22.0, 89.004),
+                  "b": (22.0, 89.001), "d": (22.0, 89.003)}
+        order = best_order(points)
+        self.assertIn(order, (list("abcde"), list("edcba")))
+
+    def test_optimise_reorders_stops_and_keeps_unpinned_last(self):
+        far = self.pinned("3", 22.0, 89.004)
+        near = self.pinned("1", 22.0, 89.000)
+        mid = self.pinned("2", 22.0, 89.002)
+        route = self.make_route("KDA Avenue")
+        route.resequence([far.id, near.id, mid.id])
+        unpinned = self.pinned("4", 22.0, 89.001)
+        Holding.objects.filter(pk=unpinned.pk).update(lat=None, lng=None)
+        RouteStop.objects.create(route=route, holding=unpinned, seq=4)
+
+        response = self.client.post(reverse("route-optimise", args=[route.id]))
+
+        self.assertEqual(response.status_code, 200, response.json())
+        stops = response.json()["stops"]
+        self.assertIn(stops[:3], ([near.id, mid.id, far.id], [far.id, mid.id, near.id]))
+        self.assertEqual(stops[3], unpinned.id)
+
+    def test_from_roads_makes_one_route_per_road_with_only_plannable_holdings(self):
+        second_road = Road.objects.create(ward=self.ward, name="Majid Sarani")
+        a = self.pinned("1", 22.0, 89.000)
+        b = self.pinned("2", 22.0, 89.001)
+        c = self.pinned("9", 22.0, 89.002, road=second_road)
+        unverified = self.make_holding("5", verified=False)
+        inactive = self.pinned("6", 22.0, 89.003)
+        Holding.objects.filter(pk=inactive.pk).update(status="inactive")
+
+        response = self.client.post(
+            reverse("route-from-roads"),
+            {"ward": self.ward.id, "windowStart": "07:00", "windowEnd": "10:00"}, format="json",
+        )
+
+        self.assertEqual(response.status_code, 201, response.json())
+        body = response.json()
+        self.assertEqual(len(body["created"]), 2)
+        self.assertEqual(body["holdings"], 3)
+        kda = Route.objects.get(name="KDA Avenue")
+        self.assertEqual(set(kda.holding_ids()), {a.id, b.id})
+        self.assertEqual(kda.window_start, time(7, 0))
+        self.assertEqual(Route.objects.get(name="Majid Sarani").holding_ids(), [c.id])
+        self.assertFalse(RouteStop.objects.filter(holding__in=[unverified, inactive]).exists())
+
+    def test_from_roads_gives_each_route_its_roads_agency(self):
+        from swms.agencies.models import Agency
+
+        agency = Agency.objects.create(name="Green Co", short_code="GC")
+        second_road = Road.objects.create(ward=self.ward, name="Majid Sarani")
+        owned = self.pinned("1", 22.0, 89.000)
+        Holding.objects.filter(pk=owned.pk).update(agency=agency)
+        self.pinned("9", 22.0, 89.002, road=second_road)
+
+        self.client.post(reverse("route-from-roads"), {"ward": self.ward.id}, format="json")
+
+        self.assertEqual(Route.objects.get(name="KDA Avenue").agency_id, agency.id)
+        self.assertIsNone(Route.objects.get(name="Majid Sarani").agency_id)
+
+    def test_from_roads_extends_a_route_already_named_after_the_road(self):
+        on_route = self.pinned("1", 22.0, 89.000)
+        route = self.make_route("kda avenue")
+        route.resequence([on_route.id])
+        new = self.pinned("2", 22.0, 89.001)
+
+        response = self.client.post(reverse("route-from-roads"), {"ward": self.ward.id}, format="json")
+
+        self.assertEqual(response.status_code, 200, response.json())
+        self.assertEqual(response.json()["extended"], [route.id])
+        self.assertEqual(Route.objects.count(), 1)
+        self.assertEqual(set(route.holding_ids()), {on_route.id, new.id})
+
+    def test_from_roads_refuses_a_ward_outside_the_planners_area(self):
+        supervisor = User.objects.create_user(
+            phone="01900445512", name="Ward sup", role=Role.SUPERVISOR, scope_kind=ScopeKind.WARD,
+        )
+        supervisor.scope_wards.set([self.other_ward])
+        client = APIClient()
+        client.force_authenticate(supervisor)
+        response = client.post(reverse("route-from-roads"), {"ward": self.ward.id}, format="json")
+        self.assertEqual(response.status_code, 400)
+
+    def test_health_reports_size_time_and_collection(self):
+        a = self.pinned("1", 22.0, 89.000)
+        b = self.pinned("2", 22.0, 89.010)  # about 1 km east
+        inactive = self.pinned("3", 22.0, 89.011)
+        Holding.objects.filter(pk=inactive.pk).update(status="inactive")
+        for holding in (a, b):
+            Household.objects.create(
+                holding=holding, head="Head", phone="01711000000",
+                customer_type=self.customer_type, storage=self.storage,
+                holding_type=self.holding_type, suitable_time=self.suitable_time,
+            )
+        route = self.make_route("KDA Avenue")
+        route.resequence([a.id, b.id, inactive.id])
+        Visit.objects.create(
+            holding=a, route=route, status=VisitStatus.COLLECTED,
+            at=timezone.now(), served_on=timezone.localdate(),
+        )
+
+        response = self.client.get(reverse("route-health"), {"days": 2})
+
+        self.assertEqual(response.status_code, 200)
+        figures = response.json()[route.id]
+        self.assertEqual(figures["stops"], 3)
+        self.assertEqual(figures["inactiveStops"], 1)
+        self.assertEqual(figures["households"], 2)
+        self.assertAlmostEqual(figures["distanceM"], 1032, delta=15)
+        self.assertEqual(figures["windowMinutes"], 210)
+        self.assertEqual(figures["expected"], 4)
+        self.assertEqual(figures["collected"], 1)
+        self.assertEqual(figures["collectedPct"], 25)
+
+
+class RouteDaysTests(FieldOpsData):
+    """A route runs only on its own weekdays; on a day off nothing is due."""
+
+    def setUp(self):
+        from swms.catalog.models import City
+
+        self.city = City.objects.create(id="KCC", name="Khulna City Corporation")
+        Zone.objects.filter(pk=self.ward.zone_id).update(city=self.city)
+        self.household = self.make_household("1")
+        self.route = self.make_route("KDA Avenue", households=[self.household])
+        self.collector = self.make_collector()
+        self.assign(self.collector, [self.route])
+        self.today = timezone.localdate()
+
+    def off_today(self):
+        self.route.days = "".join(str(d) for d in range(7) if d != self.today.weekday())
+        self.route.save(update_fields=["days"])
+
+    def test_every_day_by_default(self):
+        self.assertEqual(Route.objects.get(pk=self.route.pk).days, "0123456")
+        self.assertEqual(len(round_for_collector(self.collector.id, self.today)), 1)
+
+    def test_day_off_leaves_the_round_and_the_due_list(self):
+        from .collection_day import due_holdings
+
+        self.off_today()
+        self.assertEqual(round_for_collector(self.collector.id, self.today), [])
+        self.assertFalse(due_holdings(self.city, self.today).exists())
+        tomorrow = self.today + timedelta(days=1)
+        self.assertTrue(due_holdings(self.city, tomorrow).exists())
+
+    def test_days_are_a_list_of_weekdays_on_the_wire(self):
+        serializer = RouteSerializer(instance=self.route, data={"days": [5, 6, 0, 0]}, partial=True)
+        self.assertTrue(serializer.is_valid(), serializer.errors)
+        serializer.save()
+        self.route.refresh_from_db()
+        self.assertEqual(self.route.days, "056")
+        self.assertEqual(RouteSerializer(self.route).data["days"], [0, 5, 6])
+
+    def test_a_route_needs_at_least_one_valid_day(self):
+        for bad in ([], [7], ["x"]):
+            serializer = RouteSerializer(instance=self.route, data={"days": bad}, partial=True)
+            self.assertFalse(serializer.is_valid(), bad)
+            self.assertIn("days", serializer.errors)
+
+
+class RoutePhaseThreeTests(FieldOpsData):
+    """Missed-pickup complaints follow the route; per-route performance figures."""
+
+    def setUp(self):
+        from swms.catalog.models import City
+
+        city = City.objects.create(id="KCC", name="Khulna City Corporation")
+        Zone.objects.filter(pk=self.ward.zone_id).update(city=city)
+        self.household = self.make_household("1")
+        self.route = self.make_route("KDA Avenue", households=[self.household])
+        self.collector = self.make_collector()
+        self.assign(self.collector, [self.route])
+
+    def test_missed_pickup_complaint_goes_to_the_routes_collector(self):
+        from swms.complaints import services
+
+        complaint = services.open_complaint(holding=self.household.holding, type="missed_collection")
+
+        complaint.refresh_from_db()
+        self.assertEqual(complaint.assigned_id, self.collector.id)
+        self.assertEqual(complaint.status, "assigned")
+
+    def test_other_complaints_and_holdings_off_route_stay_unassigned(self):
+        from swms.complaints import services
+
+        overflow = services.open_complaint(holding=self.household.holding, type="overflow")
+        loose = self.make_household("2")
+        missed = services.open_complaint(holding=loose.holding, type="missed_collection")
+
+        self.assertIsNone(overflow.assigned_id)
+        self.assertIsNone(missed.assigned_id)
+
+    def test_an_inactive_collector_is_not_given_the_complaint(self):
+        from swms.complaints import services
+
+        Collector.objects.filter(pk=self.collector.pk).update(active=False)
+        complaint = services.open_complaint(holding=self.household.holding, type="missed_collection")
+        self.assertIsNone(complaint.assigned_id)
+
+    def test_performance_counts_due_on_working_days_and_visit_outcomes(self):
+        from datetime import date
+
+        from .planning import route_performance
+
+        monday = date(2026, 11, 23)
+        self.route.days = "012345"  # not Sunday
+        self.route.save(update_fields=["days"])
+        Visit.objects.create(
+            holding=self.household.holding, route=self.route, status=VisitStatus.COLLECTED,
+            at=timezone.make_aware(datetime(2026, 11, 23, 7, 0)), served_on=monday,
+        )
+        Visit.objects.create(
+            holding=self.household.holding, route=self.route, status=VisitStatus.SKIPPED,
+            reason="locked", at=timezone.make_aware(datetime(2026, 11, 24, 7, 0)),
+            served_on=monday + timedelta(days=1),
+        )
+
+        [row] = route_performance([self.route], monday, monday + timedelta(days=6))
+
+        self.assertEqual(row["runningDays"], 6)
+        self.assertEqual(row["due"], 6)
+        self.assertEqual(row["confirmed"], 1)
+        self.assertEqual(row["skipped"], 1)
+        self.assertEqual(row["notRecorded"], 4)
+        self.assertEqual(row["collectedPct"], 17)
+        self.assertEqual(row["topSkipReason"], "locked")
+
+
+class FlatCollectionTests(FieldOpsData):
+    """Floor-by-floor buildings: one visit, with only the missed flats written."""
+
+    def setUp(self):
+        from swms.catalog.models import City
+
+        city = City.objects.create(id="KCC", name="Khulna City Corporation")
+        Zone.objects.filter(pk=self.ward.zone_id).update(city=city)
+        self.city = city
+        self.a = self.make_household("7", unit="1A")
+        self.b = self.make_household("7", unit="2A")
+        self.holding = self.a.holding
+        self.holding.collection_point = "floor"
+        self.holding.floors = 3
+        self.holding.save()
+        self.route = self.make_route("KDA Avenue", households=[self.a])
+        self.collector = self.make_collector()
+        self.assign(self.collector, [self.route])
+
+    def test_missed_flat_keeps_the_building_collected(self):
+        from .models import FlatMiss
+        from .services import record_flat_misses
+
+        visit = record_flat_misses(self.holding, households=[self.b.id], reason="locked",
+                                   collector=self.collector)
+        self.assertEqual(visit.status, VisitStatus.COLLECTED)
+        self.assertEqual(list(visit.flat_misses.values_list("household_id", flat=True)), [self.b.id])
+        # Repeating replaces the list; an empty list means all collected.
+        record_flat_misses(self.holding, households=[], reason="locked")
+        self.assertFalse(FlatMiss.objects.exists())
+        # Undo (deleting the visit) takes the flats with it.
+        record_flat_misses(self.holding, households=[self.a.id], reason="noOne")
+        Visit.objects.all().delete()
+        self.assertFalse(FlatMiss.objects.exists())
+
+    def test_every_flat_missed_is_a_skip_not_a_partial(self):
+        from .services import record_flat_misses
+
+        with self.assertRaises(DomainError):
+            record_flat_misses(self.holding, households=[self.a.id, self.b.id], reason="locked")
+
+    def test_single_point_refuses_flats(self):
+        from .services import record_flat_misses
+
+        self.holding.collection_point = "single"
+        self.holding.save()
+        with self.assertRaises(DomainError):
+            record_flat_misses(self.holding, households=[self.a.id], reason="locked")
+
+    def test_round_lists_flats_and_misses(self):
+        from .services import record_flat_misses
+
+        record_flat_misses(self.holding, households=[self.b.id], reason="locked")
+        [stop] = round_for_collector(self.collector.id)
+        self.assertEqual([f["unit"] for f in stop["flats"]], ["1A", "2A"])
+        self.assertEqual(stop["missedFlats"][0]["household"], self.b.id)
+
+    def test_flat_complaint_misses_only_that_flat_at_close(self):
+        from swms.complaints import services
+
+        from .collection_day import close_day
+
+        today = timezone.localdate()
+        services.open_complaint(holding=self.holding, household=self.b, type="missed_collection")
+        close_day(self.city, today, force=True)
+        visit = Visit.objects.get(holding=self.holding, served_on=today)
+        self.assertEqual(visit.status, VisitStatus.COLLECTED)
+        self.assertEqual(
+            list(visit.flat_misses.values_list("household_id", "source")), [(self.b.id, "complaint")]
+        )
+
+    def test_flat_complaint_after_close_marks_the_flat(self):
+        from swms.complaints import services
+
+        from .collection_day import close_day
+
+        today = timezone.localdate()
+        close_day(self.city, today, force=True)
+        services.open_complaint(holding=self.holding, household=self.a, type="missed_collection")
+        visit = Visit.objects.get(holding=self.holding, served_on=today)
+        self.assertEqual(visit.status, VisitStatus.COLLECTED)
+        self.assertEqual(visit.flat_misses.get().household_id, self.a.id)
+
+    def test_flats_missed_endpoint(self):
+        user = User.objects.create_user(phone="01700000999", name="Admin", role=Role.SUPER_ADMIN.value)
+        client = APIClient()
+        client.force_authenticate(user)
+        res = client.post("/api/visits/flats-missed/", {
+            "holding": self.holding.id, "households": [self.b.id], "reason": "locked",
+        }, format="json")
+        self.assertEqual(res.status_code, 201, res.content)
+        self.assertEqual(res.json()["missedFlats"][0]["household"], self.b.id)
+
+    def test_climbing_floors_adds_to_the_estimate(self):
+        from .planning import estimate
+
+        flat = estimate([self.holding], {self.holding.id: 2})
+        self.holding.collection_point = "single"
+        single = estimate([self.holding], {self.holding.id: 2})
+        self.assertEqual(flat["estMinutes"] - single["estMinutes"], 2)
+
+    def test_performance_counts_missed_flats(self):
+        from .planning import route_performance
+        from .services import record_flat_misses
+
+        record_flat_misses(self.holding, households=[self.b.id], reason="locked")
+        today = timezone.localdate()
+        [row] = route_performance([self.route], today, today)
+        self.assertEqual(row["flatsMissed"], 1)

@@ -25,6 +25,7 @@ from swms.customers.models import Holding, HoldingStatus
 
 from .models import (
     Bill,
+    BillLine,
     BillingRun,
     BillStatus,
     Deposit,
@@ -113,6 +114,25 @@ def settlement_state(amount: int, received: int, due_on: date | None, today=None
     return BillStatus.UNPAID
 
 
+def household_dues_expr():
+    """What a flat still owes across its bill lines, for annotating households.
+
+    A line can never be overpaid, so billed minus paid is the flat's balance.
+    """
+    billed = (
+        BillLine.objects.filter(household=OuterRef("pk"))
+        .values("household").annotate(t=Sum("amount")).values("t")[:1]
+    )
+    paid = (
+        Payment.objects.filter(line__household=OuterRef("pk"))
+        .values("line__household").annotate(t=Sum("amount")).values("t")[:1]
+    )
+    return (
+        Coalesce(Subquery(billed, output_field=IntegerField()), Value(0))
+        - Coalesce(Subquery(paid, output_field=IntegerField()), Value(0))
+    )
+
+
 # --------------------------------------------------------------------------- #
 # The monthly billing run
 # --------------------------------------------------------------------------- #
@@ -160,8 +180,12 @@ def generate_bills(
         .order_by("pk")
     )
 
-    rows = [
-        Bill(
+    rows = []
+    lines = []
+    for holding in candidates:
+        if holding.effective_charge <= 0:
+            continue
+        bill = Bill(
             id=bill_id(period, holding.pk),
             holding_id=holding.pk,
             ward_id=holding.ward_id,
@@ -172,9 +196,9 @@ def generate_bills(
             # `effective_charge` is the single place that is decided.
             amount=holding.effective_charge,
         )
-        for holding in candidates
-        if holding.effective_charge > 0
-    ]
+        rows.append(bill)
+        if holding.bills_per_flat:
+            lines.extend(flat_lines(holding, bill))
 
     skipped = Bill.objects.filter(period=period).count()
     summary = {
@@ -184,6 +208,7 @@ def generate_bills(
         "created": len(rows),
         "skipped": skipped,
         "amount": sum(row.amount for row in rows),
+        "flatLines": sum(1 for line in lines if line.household_id),
         "dryRun": dry_run,
     }
     if dry_run:
@@ -205,6 +230,8 @@ def generate_bills(
             row.run = run
         if rows:
             Bill.objects.bulk_create(rows, batch_size=500)
+        if lines:
+            BillLine.objects.bulk_create(lines, batch_size=500)
 
         # Totals for the month as it now stands, not just for this pass.
         totals = Bill.objects.filter(period=period).aggregate(
@@ -224,6 +251,43 @@ def generate_bills(
     return summary
 
 
+def flat_lines(holding, bill) -> list[BillLine]:
+    """The lines of a bill each flat pays its own share of.
+
+    One per active flat with a charge, plus the building part of a "both"
+    holding. They add up to `effective_charge`, which is the bill's amount.
+    """
+    from swms.customers.models import CollectionPoint
+
+    lines = [
+        BillLine(bill=bill, household=flat, label=flat.unit or flat.head, amount=flat.charge)
+        for flat in sorted(holding.households.all(), key=lambda h: (h.floor or "", h.unit or ""))
+        if flat.status == HoldingStatus.ACTIVE and flat.charge > 0
+    ]
+    if holding.collection_point == CollectionPoint.BOTH and (holding.charge or 0) > 0:
+        lines.append(BillLine(bill=bill, household=None, label="", amount=holding.charge))
+    return lines
+
+
+def resolve_line(bill: Bill, line) -> BillLine | None:
+    """The line a payment goes against — required exactly when the bill has lines."""
+    has_lines = bill.lines.exists()
+    if line in (None, ""):
+        if has_lines:
+            raise DomainError(
+                f"Each flat pays its own share of {bill.id}: say which flat this is from.",
+                code="line_required",
+            )
+        return None
+    if not has_lines:
+        raise DomainError(f"{bill.id} is paid as one bill, not by flat.", code="no_lines")
+    line_id = getattr(line, "pk", line)
+    found = bill.lines.filter(pk=line_id).first()
+    if found is None:
+        raise DomainError(f"That flat is not on {bill.id}.", code="unknown_line")
+    return found
+
+
 # --------------------------------------------------------------------------- #
 # Money in
 # --------------------------------------------------------------------------- #
@@ -239,6 +303,7 @@ def record_payment(
     reference: str = "",
     note: str = "",
     user=None,
+    line=None,
 ) -> Payment:
     """Take money against a bill. The only thing that can settle one.
 
@@ -261,10 +326,21 @@ def record_payment(
             f"{amount} BDT exceeds the {outstanding} BDT outstanding on {bill.id}.",
             code="overpayment",
         )
+    line = resolve_line(bill, line)
+    if line is not None:
+        owed = line.outstanding
+        name = line.label or "the building part"
+        if owed <= 0:
+            raise DomainError(f"{name} has already paid in full.", code="already_paid")
+        if amount > owed:
+            raise DomainError(
+                f"{amount} BDT exceeds the {owed} BDT {name} still owes.", code="overpayment"
+            )
 
     with transaction.atomic():
         payment = Payment(
             bill=bill,
+            line=line,
             holding_id=bill.holding_id,
             collector=collector,
             amount=amount,

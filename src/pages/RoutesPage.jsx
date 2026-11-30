@@ -91,7 +91,12 @@ export default function RoutesPage() {
 
   // One card per route, not per collector: the route is the thing that gets
   // walked, and one collector may walk several of them.
-  const routes = routePlan.filter((r) => r.active !== false).map((r) => {
+  // A route's day off (its `days`, Monday = 0) is not today's work.
+  const weekday = (new Date().getDay() + 6) % 7
+  const routes = routePlan
+    .filter((r) => r.active !== false)
+    .filter((r) => !Array.isArray(r.days) || !r.days.length || r.days.includes(weekday))
+    .map((r) => {
     const stops = stopsByRoute.get(r.id) || []
     const held = collectorForRoute(r.id, assignments)
     return {
@@ -104,6 +109,7 @@ export default function RoutesPage() {
       visited: stops.filter((s) => s.visitStatus !== 'pending').length,
       total: stops.length,
       nextIdx: stops.findIndex((s) => s.visitStatus === 'pending'),
+      pace: paceOf(r, stops),
     }
   }).filter((r) => r.total > 0)
 
@@ -130,7 +136,7 @@ export default function RoutesPage() {
         </div>
       )}
 
-      <div className="stat-grid" style={{ marginBottom: 24 }}>
+      <div className="stat-grid stat-compact" style={{ marginBottom: 24 }}>
         <StatCard icon={<IconRoute size={18} />} label={t('routes.stat.activeRoutes')} value={n(routes.length)} sub={t('routes.stat.acrossWards')} />
         <StatCard icon={<IconCheck size={18} />} tone="ok" label={t('routes.stat.stopsVisited')} value={`${n(doneStops)}/${n(totalStops)}`} sub={t('routes.stat.ofTodaysPlan', { pct: percent(totalStops ? Math.round((doneStops / totalStops) * 100) : 0) })} progress={totalStops ? (doneStops / totalStops) * 100 : 0} />
         <StatCard icon={<IconClock size={18} />} tone="info" label={t('routes.stat.pendingStops')} value={n(totalStops - doneStops)} sub={t('routes.stat.notYetVisited')} />
@@ -155,6 +161,18 @@ export default function RoutesPage() {
                       {r.collector
                         ? <Status value={r.collector.status} />
                         : <span className="badge badge-muted"><span className="dot" />{t('routes.unassigned')}</span>}
+                      {r.pace.notStarted && <span className="badge badge-danger"><span className="dot" />{t('routes.pace.notStarted')}</span>}
+                      {r.pace.lateBy > 0 && (
+                        <span className="badge badge-warn"><span className="dot" />{t('routes.pace.late', { minutes: n(r.pace.lateBy) })}</span>
+                      )}
+                      {r.pace.overdue > 0 && (
+                        <span className="badge badge-danger"><span className="dot" />{t('routes.pace.overdue', { count: n(r.pace.overdue) })}</span>
+                      )}
+                      {r.pace.outOfOrder > 0 && (
+                        <span className="badge badge-warn" title={t('routes.pace.outOfOrderHint')}>
+                          <span className="dot" />{t('routes.pace.outOfOrder', { count: n(r.pace.outOfOrder) })}
+                        </span>
+                      )}
                     </div>
                     <div className="tiny muted-3 mt-4">
                       {wardName(r.ward)} · {r.collector ? r.collector.name : t('routes.noCollector')} · {digits(r.window)}
@@ -367,4 +385,41 @@ function RouteMap({ route }) {
       {caption}
     </div>
   )
+}
+
+// How today's walk is going against the plan.
+//   notStarted — the window opened more than LATE_MINUTES ago and nothing is recorded
+//   lateBy     — minutes the first visit came after window start + LATE_MINUTES
+//   overdue    — stops still pending after the window closed
+//   outOfOrder — stops visited before a stop that comes earlier in the plan
+const LATE_MINUTES = 30
+function paceOf(route, stops) {
+  const at = (hhmm) => {
+    const [h, m] = String(hhmm || '').split(':').map(Number)
+    if (!Number.isFinite(h)) return null
+    const d = new Date()
+    d.setHours(h, m || 0, 0, 0)
+    return d
+  }
+  const start = at(route.windowStart)
+  const end = at(route.windowEnd)
+  const now = new Date()
+  const visited = stops
+    .map((s, seq) => ({ seq, time: s.at ? new Date(s.at) : null }))
+    .filter((s) => s.time)
+    .sort((a, b) => a.time - b.time)
+  const grace = start ? new Date(start.getTime() + LATE_MINUTES * 60000) : null
+  const first = visited[0]?.time || null
+  let outOfOrder = 0
+  let highest = -1
+  visited.forEach((v) => {
+    if (v.seq < highest) outOfOrder += 1
+    highest = Math.max(highest, v.seq)
+  })
+  return {
+    notStarted: Boolean(grace && !first && now > grace),
+    lateBy: grace && first && first > grace ? Math.round((first - start) / 60000) : 0,
+    overdue: end && now > end ? stops.filter((s) => s.visitStatus === 'pending').length : 0,
+    outOfOrder,
+  }
 }

@@ -70,12 +70,15 @@ def collection_sheet(*, date_from, date_to, ward_ids=None, agency_id=None, colle
         due = due.filter(ward_id__in=ward_ids)
     if agency_id is not None:
         due = due.filter(agency_id=agency_id)
-    due = [(timezone.localtime(created).date(), routes.get(route_id))
-           for created, route_id in due.values_list("created_at", "route_stop__route_id")]
+    due = [(timezone.localtime(created).date(), routes.get(route_id), days or "0123456")
+           for created, route_id, days in due.values_list(
+               "created_at", "route_stop__route_id", "route_stop__route__days")]
     day = date_from
     while day <= date_to:
-        for registered, owner in due:
-            if registered <= day:
+        weekday = str(day.weekday())
+        for registered, owner, runs in due:
+            # Due only on the route's own days (see `Route.days`).
+            if registered <= day and weekday in runs:
                 cells[(day, owner)]["due"] += 1
         day += dt.timedelta(days=1)
 

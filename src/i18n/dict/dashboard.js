@@ -62,7 +62,7 @@ export default {
     'dashboard.waste.tonnes': 'Tonnes',
     // Nothing on a rickshaw van weighs anything, so the figure is derived from
     // collected stops and has to say so.
-    'dashboard.waste.estimateNote': 'Estimated from collected stops at average waste per customer type — no weighbridge reading exists.',
+    'dashboard.waste.estimateNote': 'Estimated from collected stops at average waste per household type — no weighbridge reading exists.',
 
     'dashboard.complaints.title': 'Open complaints ({count})',
     'dashboard.complaints.breached': '{count} past SLA',
@@ -133,7 +133,7 @@ export default {
 
     'dashboard.waste.title': 'জোনভিত্তিক বর্জ্যের পরিমাণ (টন)',
     'dashboard.waste.tonnes': 'টন',
-    'dashboard.waste.estimateNote': 'গ্রাহকের ধরন অনুযায়ী গড় বর্জ্যের হিসাবে সংগৃহীত স্টপ থেকে প্রাক্কলিত — ওজন মাপার কোনো নথি নেই।',
+    'dashboard.waste.estimateNote': 'হাউসহোল্ডের ধরন অনুযায়ী গড় বর্জ্যের হিসাবে সংগৃহীত স্টপ থেকে প্রাক্কলিত — ওজন মাপার কোনো নথি নেই।',
 
     'dashboard.complaints.title': 'উন্মুক্ত অভিযোগ ({count})',
     'dashboard.complaints.breached': 'এসএলএ অতিক্রম করেছে {count}টি',

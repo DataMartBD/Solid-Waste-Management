@@ -31,7 +31,9 @@ const STATUS_TONES = {
 
 export default function Surveys() {
   const { t, n, date, lang } = useLang()
-  const { canWrite, isAdmin } = useAuth()
+  const { canWrite, isAdmin, isDataEntry } = useAuth()
+  // A Data Entry Operator records surveys; checking them is a supervisor's.
+  const canReview = canWrite && !isDataEntry
   const navigate = useNavigate()
   const { catalog } = useData()
 
@@ -248,7 +250,7 @@ export default function Surveys() {
         </>}
       />
 
-      <div className="stat-grid">
+      <div className="stat-grid stat-compact">
         <StatCard icon={<IconClipboard size={18} />} label={t('surveys.stat.total')} value={n(stats.total)} sub={t('surveys.stat.totalSub')} />
         <StatCard icon={<IconAlert size={18} />} label={t('surveys.stat.awaiting')} value={n(stats.awaiting)} sub={t('surveys.stat.awaitingSub')} tone="warn" />
         <StatCard icon={<IconHome size={18} />} label={t('surveys.stat.unserved')} value={n(stats.unserved)} sub={t('surveys.stat.unservedSub')} tone="brand" />
@@ -288,7 +290,7 @@ export default function Surveys() {
       {viewing && (
         <SurveyDetail
           survey={viewing}
-          canWrite={canWrite}
+          canWrite={canReview}
           canConvert={isAdmin}
           onReview={review}
           onConvert={() => { setConverting(viewing); setViewing(null) }}

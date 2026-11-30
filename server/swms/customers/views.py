@@ -90,6 +90,18 @@ class HoldingFilter(filters.FilterSet):
         return queryset
 
 
+def is_data_entry(user) -> bool:
+    return bool(user and user.is_authenticated and not user.is_superuser
+                and user.role == Role.DATA_ENTRY.value)
+
+
+def own_entries_only(request, queryset, field):
+    """A Data Entry Operator sees only what they entered themselves."""
+    if is_data_entry(request.user):
+        return queryset.filter(**{field: request.user})
+    return queryset
+
+
 class HoldingViewSet(StampsCreatorAgencyMixin, SwmsModelViewSet):
     """The Holding Master — every rated property, serviced or not."""
 
@@ -104,13 +116,20 @@ class HoldingViewSet(StampsCreatorAgencyMixin, SwmsModelViewSet):
     agency_scope_field = "agency_id"
     ordering_fields = ["holding_no", "owner_name", "created_at"]
     ward_scope_field = "ward_id"
-    write_roles = OPERATIONAL_WRITERS | {Role.COLLECTOR}
+    write_roles = OPERATIONAL_WRITERS | {Role.COLLECTOR, Role.DATA_ENTRY}
 
     def get_queryset(self):
         queryset = Holding.objects.select_related(
-            "ward", "ward__zone", "road", "holding_type", "tier", "payment_mode", "route_stop"
+            "ward", "ward__zone", "road", "holding_type", "tier", "payment_mode", "route_stop",
+            "created_by",
         ).prefetch_related("households")
-        return self.scope_queryset(queryset)
+        return own_entries_only(self.request, self.scope_queryset(queryset), "created_by")
+
+    def perform_create(self, serializer):
+        # Who entered it — what a Data Entry Operator's list is narrowed by.
+        user = self.request.user
+        serializer.validated_data["created_by"] = user if user.is_authenticated else None
+        super().perform_create(serializer)
 
     @action(detail=True, methods=["post"])
     def verify(self, request, pk=None):
@@ -165,7 +184,11 @@ class HoldingViewSet(StampsCreatorAgencyMixin, SwmsModelViewSet):
     def households(self, request, pk=None):
         """The families in this building, for the master's detail panel."""
         holding = self.get_object()
-        rows = holding.households.select_related("holding", "holding__route_stop")
+        from swms.billing.services import household_dues_expr
+
+        rows = holding.households.select_related("holding", "holding__route_stop").annotate(
+            flat_dues=household_dues_expr()
+        )
         return Response(HouseholdSerializer(rows, many=True, context={"request": request}).data)
 
     def _require_admin(self, request):
@@ -289,7 +312,7 @@ class HouseholdViewSet(SwmsModelViewSet):
     ordering_fields = ["holding_no", "head", "created_at"]
     ward_scope_field = "ward_id"
     # Collectors legitimately correct customer details and verify pins in the field.
-    write_roles = OPERATIONAL_WRITERS | {Role.COLLECTOR}
+    write_roles = OPERATIONAL_WRITERS | {Role.COLLECTOR, Role.DATA_ENTRY}
 
     def get_queryset(self):
         queryset = (
@@ -298,7 +321,17 @@ class HouseholdViewSet(SwmsModelViewSet):
                 "holding_type", "suitable_time", "holding__route_stop",
             )
         )
-        return self.scope_queryset(queryset)
+        from swms.billing.services import household_dues_expr
+
+        queryset = queryset.annotate(flat_dues=household_dues_expr())
+        return own_entries_only(self.request, self.scope_queryset(queryset), "holding__created_by")
+
+    def perform_create(self, serializer):
+        holding = serializer.validated_data.get("holding")
+        if is_data_entry(self.request.user) and holding is not None \
+                and holding.created_by_id != self.request.user.pk:
+            raise PermissionDenied("You can only add households to holdings you entered.")
+        super().perform_create(serializer)
 
     # No `verify` action here. A building is pinned once, on the Holding Master
     # — POST /api/holdings/{id}/verify/ — and every household in it becomes

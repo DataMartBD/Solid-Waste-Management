@@ -87,6 +87,7 @@ export default {
     'opt.role.Bill Collector': 'Bill Collector',
     'opt.role.Supervisor': 'Supervisor',
     'opt.role.Agency Admin': 'Agency Admin',
+    'opt.role.Data Entry Operator': 'Data Entry Operator',
     'opt.role.City Viewer': 'City Viewer',
 
     // ward display names. The place names are transliterated, not translated —
@@ -187,6 +188,7 @@ export default {
     'opt.role.Bill Collector': 'বিল কালেক্টর',
     'opt.role.Supervisor': 'সুপারভাইজার',
     'opt.role.Agency Admin': 'সংস্থা প্রশাসক',
+    'opt.role.Data Entry Operator': 'ডাটা এন্ট্রি অপারেটর',
     'opt.role.City Viewer': 'সিটি পর্যবেক্ষক',
 
     // ward display names — place names transliterated, not translated

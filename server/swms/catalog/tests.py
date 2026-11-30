@@ -462,3 +462,45 @@ class ZoneWardSetupTests(TestCase):
             reverse("ward-list"), {"id": "X-1", "name": "X", "zone": "NOPE"}, format="json"
         )
         self.assertEqual(response.status_code, 400)
+
+
+class RoadSetupTests(CityTests):
+    """Setup → Roads: each ward's roads, in the holding form's order."""
+
+    def test_a_road_is_added_with_its_bangla_name_and_order(self):
+        response = self.client.post(
+            reverse("road-list"),
+            {"ward": "W-14", "name": "  Dharmasabha   Road ", "nameBn": "ধর্মসভা রোড", "sortOrder": 1},
+            format="json",
+        )
+        self.assertEqual(response.status_code, 201, response.json())
+        self.assertEqual(response.json()["name"], "Dharmasabha Road")
+        self.assertEqual(response.json()["city"], "KCC")
+
+    def test_the_same_name_twice_in_one_ward_is_refused(self):
+        from .models import Road
+
+        Road.objects.create(ward=self.ward, name="Cemetery Road")
+        response = self.client.post(
+            reverse("road-list"), {"ward": "W-14", "name": "cemetery road"}, format="json"
+        )
+        self.assertEqual(response.status_code, 400)
+        self.assertIn("name", response.json().get("fields", response.json()))
+
+    def test_roads_filter_by_city_and_hidden_ones_leave_the_dropdown(self):
+        from .models import Road
+
+        Road.objects.create(ward=self.ward, name="Shown", sort_order=1)
+        Road.objects.create(ward=self.ward, name="Hidden", sort_order=2, active=False)
+        rows = self.client.get(reverse("road-list"), {"ward__zone__city": "KCC"}).json()
+        rows = rows.get("results", rows) if isinstance(rows, dict) else rows
+        self.assertEqual(sorted(r["name"] for r in rows), ["Hidden", "Shown"])
+        payload = self.client.get(reverse("catalog-bundle")).json()
+        self.assertEqual(payload["roadsByWard"]["W-14"], ["Shown"])
+
+    def test_only_a_super_admin_may_add_a_road(self):
+        self.client.force_authenticate(User.objects.create_user(
+            phone="01900445567", name="Agency", role=Role.AGENCY_ADMIN, scope_kind=ScopeKind.CITY,
+        ))
+        response = self.client.post(reverse("road-list"), {"ward": "W-14", "name": "X"}, format="json")
+        self.assertEqual(response.status_code, 403)

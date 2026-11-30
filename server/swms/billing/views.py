@@ -140,7 +140,10 @@ class BillViewSet(NoCityViewerMixin, SwmsModelViewSet):
     def get_queryset(self):
         queryset = (
             Bill.objects.select_related("holding", "ward", "method", "run")
-            .prefetch_related("payments__method", "payments__collector")
+            .prefetch_related(
+                "payments__method", "payments__collector",
+                "lines__household", "lines__payments", "lines__bill",
+            )
             # One subquery for the whole page instead of one query per row for
             # `received`, `outstanding` and `settlement`.
             .annotate(paid_total=paid_total_expr())
@@ -188,6 +191,7 @@ class BillViewSet(NoCityViewerMixin, SwmsModelViewSet):
             reference=data.get("reference", ""),
             note=data.get("note", ""),
             user=request.user,
+            line=data.get("line"),
         )
         # Re-read through the annotated queryset so the response carries the new
         # `received` / `outstanding` / `settlement` rather than stale values.

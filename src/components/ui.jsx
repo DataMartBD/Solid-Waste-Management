@@ -109,7 +109,9 @@ export function EmptyState({ children }) {
 
 export function Section({ title, actions, children, pad = true }) {
   return (
-    <div className="card fade-in">
+    // `panel`: the larger titled panels get the coloured top border and tinted
+    // header; small cards in grids stay plain.
+    <div className="card panel fade-in">
       {(title || actions) && (
         <div className="row between" style={{ padding: '15px 20px', borderBottom: '1px solid var(--border)' }}>
           <h3 style={{ fontSize: 15 }}>{title}</h3>

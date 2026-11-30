@@ -5,6 +5,7 @@ from __future__ import annotations
 from django.db.models import Count
 from django_filters import rest_framework as filters
 from rest_framework.decorators import action
+from rest_framework.exceptions import PermissionDenied
 from rest_framework.response import Response
 
 from swms.common.exceptions import DomainError
@@ -133,7 +134,9 @@ class SurveyViewSet(SwmsModelViewSet):
     ordering_fields = ["surveyed_on", "ward_id", "holding_no", "id"]
     ward_scope_field = "ward_id"
     agency_scope_field = "agency_id"
-    write_roles = OPERATIONAL_WRITERS
+    write_roles = OPERATIONAL_WRITERS | {Role.DATA_ENTRY}
+    #: What a Data Entry Operator may do here: record surveys and read their own.
+    DATA_ENTRY_ACTIONS = {"list", "retrieve", "create", "bulk", "sync"}
 
     def get_queryset(self):
         queryset = Survey.objects.select_related(
@@ -142,7 +145,18 @@ class SurveyViewSet(SwmsModelViewSet):
             # Restated because `annotate()` drops Meta.ordering. See above.
             "-surveyed_on", "-created_at"
         )
-        return self.scope_queryset(queryset)
+        queryset = self.scope_queryset(queryset)
+        user = self.request.user
+        if user.is_authenticated and not user.is_superuser and user.role == Role.DATA_ENTRY.value:
+            queryset = queryset.filter(recorded_by=user)
+        return queryset
+
+    def initial(self, request, *args, **kwargs):
+        super().initial(request, *args, **kwargs)
+        user = request.user
+        if (user.is_authenticated and not user.is_superuser and user.role == Role.DATA_ENTRY.value
+                and self.action not in self.DATA_ENTRY_ACTIONS):
+            raise PermissionDenied("A Data Entry Operator records surveys; reviewing them is a supervisor's.")
 
     def get_serializer_class(self):
         if self.action == "retrieve":

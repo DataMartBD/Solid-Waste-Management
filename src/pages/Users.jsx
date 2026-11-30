@@ -41,13 +41,14 @@ const ROLE_TONES = {
   collector: 'info',
   bill_collector: 'warn',
   kcc_viewer: 'muted',
+  data_entry: 'info',
 }
 
-const ROLES = ['collector', 'bill_collector', 'supervisor', 'agency_admin', 'super_admin', 'kcc_viewer']
+const ROLES = ['collector', 'bill_collector', 'data_entry', 'supervisor', 'agency_admin', 'super_admin', 'kcc_viewer']
 // All an agency admin may add or manage; the server holds them to it too.
-const AGENCY_ADMIN_MANAGES = ['collector', 'bill_collector', 'supervisor']
-// A supervisor: waste and bill collectors of their own area only.
-const SUPERVISOR_MANAGES = ['collector', 'bill_collector']
+const AGENCY_ADMIN_MANAGES = ['collector', 'bill_collector', 'data_entry', 'supervisor']
+// A supervisor: waste and bill collectors and data entry operators of their own area only.
+const SUPERVISOR_MANAGES = ['collector', 'bill_collector', 'data_entry']
 const SCOPES = ['ward', 'zone', 'agency', 'city']
 
 
@@ -131,6 +132,11 @@ export default function Users() {
 
   useEffect(() => { load() }, [load])
 
+  // '', 'active' or 'inactive' — applied to what was loaded for the role.
+  const [activeFilter, setActiveFilter] = useState('')
+  const shown = useMemo(() => (activeFilter
+    ? rows.filter((r) => r.isActive === (activeFilter === 'active')) : rows), [rows, activeFilter])
+
   const stats = useMemo(() => ({
     total: rows.length,
     active: rows.filter((r) => r.isActive).length,
@@ -139,6 +145,7 @@ export default function Users() {
   }), [rows])
 
   async function setActive(row, active) {
+    if (!window.confirm(t(active ? 'common.confirmMakeActive' : 'common.confirmMakeInactive', { name: row.name }))) return
     try {
       await (active ? api.activate(row.id) : api.deactivate(row.id))
       setNote(t(active ? 'users.activated' : 'users.deactivated', { name: row.name }))
@@ -205,9 +212,23 @@ export default function Users() {
     {
       accessorKey: 'isActive',
       header: t('users.col.status'),
-      cell: ({ row }) => (row.original.isActive
-        ? <span className="badge badge-ok"><span className="dot" />{t('users.active')}</span>
-        : <span className="badge badge-muted"><span className="dot" />{t('users.inactive')}</span>),
+      meta: { stopClick: true },
+      cell: ({ row }) => {
+        const r = row.original
+        const badge = r.isActive
+          ? <span className="badge badge-ok"><span className="dot" />{t('users.active')}</span>
+          : <span className="badge badge-muted"><span className="dot" />{t('users.inactive')}</span>
+        // One click flips the account. Never offered for your own row — the server
+        // refuses it anyway — nor for an account you do not manage.
+        return r.id !== me?.id && canManage(r) ? (
+          <button type="button" aria-pressed={r.isActive}
+            title={t(r.isActive ? 'users.deactivate' : 'users.activate')}
+            onClick={() => setActive(r, !r.isActive)}
+            style={{ background: 'none', border: 0, padding: 0, cursor: 'pointer' }}>
+            {badge}
+          </button>
+        ) : badge
+      },
     },
     {
       id: 'actions',
@@ -216,14 +237,7 @@ export default function Users() {
       meta: { stopClick: true },
       cell: ({ row }) => (
         <div className="row gap-8" style={{ justifyContent: 'flex-end' }}>
-          {/* Never offered for your own row — the server refuses it anyway, and
-              a button that always errors is worse than no button. */}
-          {row.original.id !== me?.id && canManage(row.original) && (
-            <button type="button" className="link-btn"
-              onClick={() => setActive(row.original, !row.original.isActive)}>
-              {t(row.original.isActive ? 'users.deactivate' : 'users.activate')}
-            </button>
-          )}
+          {/* Activating and deactivating is the Status badge's click. */}
           {(row.original.id === me?.id || canManage(row.original)) && (
             <button type="button" className="link-btn" onClick={() => setEditing(row.original)}>
               {t('common.edit')}
@@ -256,9 +270,9 @@ export default function Users() {
         actions={<>
           <ExportMenu
             title={t('users.title')}
-            subtitle={t('common.records', { count: rows.length })}
+            subtitle={t('common.records', { count: shown.length })}
             columns={exportColumns}
-            rows={rows}
+            rows={shown}
             filename="users"
           />
           <button className="btn btn-primary" onClick={() => setEditing(blankUser(agencies))}>
@@ -267,7 +281,7 @@ export default function Users() {
         </>}
       />
 
-      <div className="stat-grid">
+      <div className="stat-grid stat-compact">
         <StatCard icon={<IconUsers size={18} />} label={t('users.stat.total')}
           value={stats.total} sub={t('users.stat.totalSub')} />
         <StatCard icon={<IconCheck size={18} />} tone="ok" label={t('users.stat.active')}
@@ -293,16 +307,26 @@ export default function Users() {
           key={searchParam}
           initialSearch={searchParam}
           columns={columns}
-          data={rows}
+          data={shown}
           loading={loading}
           searchPlaceholder={t('users.searchPlaceholder')}
           empty={<EmptyState>{t('users.empty')}</EmptyState>}
-          toolbar={(
+          toolbar={(<>
             <select className="select" value={role} onChange={(e) => setRole(e.target.value)}>
               <option value="">{t('users.allRoles')}</option>
               {ROLES.map((r) => <option key={r} value={r}>{t(`users.role.${r}`)}</option>)}
             </select>
-          )}
+            <div className="seg">
+              {[
+                ['', `${t('users.filter.all')} (${stats.total})`],
+                ['active', `${t('users.active')} (${stats.active})`],
+                ['inactive', `${t('users.inactive')} (${stats.total - stats.active})`],
+              ].map(([k, l]) => (
+                <button key={k || 'all'} type="button" className={activeFilter === k ? 'on' : ''}
+                  onClick={() => setActiveFilter(k)}>{l}</button>
+              ))}
+            </div>
+          </>)}
         />
       </div>
 

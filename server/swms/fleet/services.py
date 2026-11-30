@@ -20,7 +20,7 @@ from swms.common.realtime import VEHICLE_POSITION, publish
 
 from .models import (
     FuelLog,
-    FuelType,
+    NO_KMPL_FUELS,
     Maintenance,
     MaintenanceKind,
     Van,
@@ -463,11 +463,11 @@ def fleet_kpis(*, as_of: date | None = None, within_days: int = 30) -> dict:
     fleet_size = total - by_status.get(VanStatus.RETIRED, 0)
     active = by_status.get(VanStatus.ACTIVE, 0)
 
-    # Averages come from the vans' recorded figures; electric vans have no km/L
-    # and are excluded rather than counted as zero.
+    # Averages come from the vans' recorded figures; electric and pedal vans have
+    # no km/L and are excluded rather than counted as zero.
     kmpl_by_fuel = {
         row["fuel"]: _num(row["avg"])
-        for row in serviceable.exclude(fuel=FuelType.ELECTRIC)
+        for row in serviceable.exclude(fuel__in=NO_KMPL_FUELS)
         .filter(kmpl__isnull=False)
         .values("fuel")
         .annotate(avg=Avg("kmpl"))

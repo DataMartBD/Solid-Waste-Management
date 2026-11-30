@@ -549,3 +549,77 @@ class SummaryAndFilterTests(BillingTestCase):
 
         self.assertEqual(self._filtered(settlement="paid"), {self.paid_h.id})
         self.assertEqual(self._filtered(status="paid"), {self.paid_h.id, self.overdue_h.id})
+
+
+class FlatBillingTests(BillingTestCase):
+    """Each flat pays its own share: the bill carries one line per flat."""
+
+    def make_flats(self, holding_no: str, *, point="floor", payer="flats", building=0):
+        holding = self.make_holding(holding_no, charge=building)
+        holding.collection_point = point
+        holding.payer = payer
+        holding.save()
+        holding.households.all().delete()
+        for unit, charge in (("1A", 200), ("2A", 300), ("3A", 0)):
+            Household.objects.create(
+                holding=holding, head=f"Flat {unit}", unit=unit, charge=charge,
+                customer_type=self.customer_type, storage=self.storage,
+                holding_type=self.holding_type, suitable_time=self.suitable_time,
+            )
+        return holding
+
+    def test_flat_lines_add_up_to_the_bill(self):
+        holding = self.make_flats("F-1")
+        generate_bills(PERIOD)
+        bill = Bill.objects.get(holding=holding)
+        lines = list(bill.lines.order_by("label"))
+        # A flat with no charge has nothing to pay, so no line.
+        self.assertEqual([(l.label, l.amount) for l in lines], [("1A", 200), ("2A", 300)])
+        self.assertEqual(bill.amount, 500)
+
+    def test_both_adds_the_building_part(self):
+        holding = self.make_flats("F-2", point="both", building=150)
+        generate_bills(PERIOD)
+        bill = Bill.objects.get(holding=holding)
+        self.assertEqual(bill.amount, 650)
+        self.assertEqual(bill.lines.get(household__isnull=True).amount, 150)
+
+    def test_building_payer_gets_no_lines(self):
+        holding = self.make_flats("F-3", payer="building")
+        generate_bills(PERIOD)
+        self.assertFalse(Bill.objects.get(holding=holding).lines.exists())
+
+    def test_payment_needs_a_flat_and_settles_only_that_flat(self):
+        holding = self.make_flats("F-4")
+        generate_bills(PERIOD)
+        bill = Bill.objects.get(holding=holding)
+        flat = bill.lines.get(label="1A")
+        with self.assertRaises(DomainError):
+            record_payment(bill, amount=100, method=self.cash)
+        with self.assertRaises(DomainError):
+            record_payment(bill, amount=250, method=self.cash, line=flat)
+        record_payment(bill, amount=200, method=self.cash, line=flat.pk)
+        bill.refresh_from_db()
+        self.assertEqual(flat.outstanding, 0)
+        self.assertEqual(bill.lines.get(label="2A").outstanding, 300)
+        self.assertEqual(bill.status, BillStatus.PARTIAL)
+        with self.assertRaises(DomainError):
+            record_payment(bill, amount=10, method=self.cash, line=flat)
+        record_payment(bill, amount=300, method=self.cash, line=bill.lines.get(label="2A"))
+        bill.refresh_from_db()
+        self.assertEqual(bill.status, BillStatus.PAID)
+        holding.refresh_from_db()
+        self.assertEqual(holding.dues, 0)
+
+    def test_whole_bill_refuses_a_line(self):
+        holding = self.make_holding("F-5")
+        generate_bills(PERIOD)
+        bill = Bill.objects.get(holding=holding)
+        with self.assertRaises(DomainError):
+            record_payment(bill, amount=100, method=self.cash, line=1)
+
+    def test_single_point_cannot_bill_per_flat(self):
+        holding = self.make_holding("F-6")
+        holding.payer = "flats"
+        holding.save()
+        self.assertFalse(holding.bills_per_flat)

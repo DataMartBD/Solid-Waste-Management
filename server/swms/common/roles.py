@@ -38,6 +38,9 @@ class Role(models.TextChoices):
     AGENCY_ADMIN = "agency_admin", "Agency Admin"
     SUPER_ADMIN = "super_admin", "Super Admin"
     KCC_VIEWER = "kcc_viewer", "City Viewer"
+    #: Registers holdings, their households and surveys in their own wards,
+    #: and sees only the records they entered themselves. Nothing else.
+    DATA_ENTRY = "data_entry", "Data Entry Operator"
 
 
 #: Roles allowed to change operational records (routes, households, complaints…).
@@ -68,6 +71,7 @@ ROLE_HOME = {
     Role.AGENCY_ADMIN: "/app/dashboard",
     Role.SUPER_ADMIN: "/app/dashboard",
     Role.KCC_VIEWER: "/app/city-dashboard",
+    Role.DATA_ENTRY: "/app/holdings",
 }
 
 

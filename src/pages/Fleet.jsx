@@ -8,10 +8,9 @@ import { useData } from '../context/DataContext.jsx'
 import { downloadCSV } from '../utils/export.js'
 import { useLang } from '../i18n/index.jsx'
 
-const VAN_TYPES = ['compactor', 'pickup', 'rickshaw-van', 'tricycle']
-const FUEL_TYPES = ['diesel', 'petrol', 'electric', 'cng']
+const VAN_TYPES = ['compactor', 'pickup', 'rickshaw-van', 'tricycle', 'pedal-van']
+const FUEL_TYPES = ['diesel', 'petrol', 'electric', 'cng', 'pedal']
 const OWNERSHIPS = ['owned', 'leased']
-const VAN_STATUSES = ['active', 'idle', 'in_maintenance', 'retired']
 
 // How far ahead paperwork counts as "due". The server takes the same window, so
 // the cards and the panel always agree.
@@ -83,12 +82,15 @@ export default function Fleet() {
   // The search box: van ID, plate or driver. Spaces and dashes are ignored, so
   // "khulna metro 7" finds KHULNA-METRO-7.
   const [query, setQuery] = useState('')
+  // '', 'active' or 'idle' — idle is the van's inactive state (see the toggle).
+  const [statusFilter, setStatusFilter] = useState('')
   const shown = useMemo(() => {
     const squash = (s) => fold(s).replace(/[\s-]+/g, '')
     const q = squash(query)
-    if (!q) return vans
-    return vans.filter((v) => squash([v.id, v.plate, v.driver ? collectorName(v.driver) : ''].join(' ')).includes(q))
-  }, [vans, query, collectorName])
+    const byStatus = statusFilter ? vans.filter((v) => v.status === statusFilter) : vans
+    if (!q) return byStatus
+    return byStatus.filter((v) => squash([v.id, v.plate, v.driver ? collectorName(v.driver) : ''].join(' ')).includes(q))
+  }, [vans, query, statusFilter, collectorName])
   const [editing, setEditing] = useState(null)
   const [maintFor, setMaintFor] = useState(null)
   const [fuelFor, setFuelFor] = useState(null)
@@ -135,10 +137,18 @@ export default function Fleet() {
   const fleetSize = kpis ? kpis.fleetSize : vans.length
   const activeCount = kpis ? kpis.active : vans.filter((v) => v.status === 'active').length
 
-  // 'diesel 6.2 · cng 9.1' — electric vans have no km/L and are left out.
+  // 'diesel 6.2 · cng 9.1' — electric and pedal vans have no km/L and are left out.
   const efficiencyBreakdown = Object.entries(kpis?.kmplByFuel || {})
     .map(([fuel, value]) => `${t(`fleet.fuelType.${fuel}`)} ${n(value)}`)
     .join(' · ')
+
+  const [toggling, setToggling] = useState(null)  // id of the van being saved
+  async function toggleStatus(v) {
+    if (!window.confirm(t(v.status !== 'active' ? 'common.confirmMakeActive' : 'common.confirmMakeInactive', { name: v.plate || v.id }))) return
+    setToggling(v.id)
+    await afterWrite(await update('vans', v.id, { status: v.status === 'active' ? 'idle' : 'active' }))
+    setToggling(null)
+  }
 
   async function removeVan(v) {
     if (!confirm(t('fleet.confirmRemove', { id: v.id }))) return
@@ -168,7 +178,7 @@ export default function Fleet() {
         </div>
       )}
 
-      <div className="stat-grid" style={{ marginBottom: 20 }}>
+      <div className="stat-grid stat-compact" style={{ marginBottom: 20 }}>
         <StatCard icon={<IconTruck size={18} />} tone="ok" label={t('fleet.stat.availability')} value={percent(availability)}
           sub={t('fleet.stat.availabilitySub', { active: n(activeCount), total: n(fleetSize) })} progress={availability} />
         <StatCard icon={<IconWrench size={18} />} tone="warn" label={t('fleet.stat.inMaintenance')} value={n(inMaint)} sub={t('fleet.stat.inMaintenanceSub')} />
@@ -190,6 +200,16 @@ export default function Fleet() {
               <input placeholder={t('fleet.searchPlaceholder')} aria-label={t('fleet.searchPlaceholder')}
                 value={query} onChange={(e) => setQuery(e.target.value)} />
             </div>
+            <div className="seg">
+              {[
+                ['', `${t('fleet.filter.all')} (${n(vans.length)})`],
+                ['active', `${t('fleet.filter.active')} (${n(vans.filter((v) => v.status === 'active').length)})`],
+                ['idle', `${t('fleet.filter.inactive')} (${n(vans.filter((v) => v.status === 'idle').length)})`],
+              ].map(([k, l]) => (
+                <button key={k || 'all'} type="button" className={statusFilter === k ? 'on' : ''}
+                  onClick={() => setStatusFilter(k)}>{l}</button>
+              ))}
+            </div>
             <div className="grow" />
             <span className="tiny muted">{t('common.shown', { count: n(shown.length) })}</span>
           </div>
@@ -207,7 +227,18 @@ export default function Fleet() {
                     <td className="small">{v.driver ? collectorName(v.driver) : <span className="muted-3">{t('fleet.unassigned')}</span>}</td>
                     <td className="mono">{t('fleet.km', { v: n(v.odometer) })}</td>
                     <td>{docBadge(v.fitnessExp, t, n)}</td>
-                    <td><Status value={v.status} /></td>
+                    <td>
+                      {/* One click parks an active van (idle) or puts it back to work.
+                          In maintenance and retired follow their own flows. */}
+                      {v.status === 'active' || v.status === 'idle' ? (
+                        <button type="button" aria-pressed={v.status === 'active'} disabled={toggling === v.id}
+                          title={t(v.status === 'active' ? 'fleet.makeInactive' : 'fleet.makeActive')}
+                          onClick={() => toggleStatus(v)}
+                          style={{ background: 'none', border: 0, padding: 0, cursor: 'pointer' }}>
+                          <Status value={v.status} />
+                        </button>
+                      ) : <Status value={v.status} />}
+                    </td>
                     <td>
                       <div className="row" style={{ gap: 2 }}>
                         <button className="act-btn" title={t('common.details')} onClick={() => setSelected(v)}><IconEye size={16} /></button>
@@ -365,8 +396,9 @@ export default function Fleet() {
 }
 
 function VanForm({ initial, collectors, onClose, onSave }) {
-  const { t, wardName, localName } = useLang()
-  // A van works a ward and unloads at a dumping point in that ward's city.
+  const { t, localName } = useLang()
+  // The ward is no longer picked here. A van that already has one is offered
+  // only the dumping points in that ward's city (the server checks the same).
   const { wards, zones, dumpingPoints } = useData()
   const [form, setForm] = useState({
     ...initial, driver: initial.driver || '', ward: initial.ward || '', dumpingPoint: initial.dumpingPoint || '',
@@ -390,13 +422,15 @@ function VanForm({ initial, collectors, onClose, onSave }) {
     const result = await onSave({
       id: form.id,
       plate: form.plate.trim(), type: form.type, fuel: form.fuel, ownership: form.ownership,
-      gps: form.gps, status: form.status,
+      gps: form.gps,
+      // No Status or Ward on the form: a new vehicle starts Active; an edit
+      // leaves both as they are (status changes through maintenance).
+      ...(initial.id ? {} : { status: 'active' }),
       capacity: Number(form.capacity) || 0,
       odometer: Number(form.odometer) || 0,
       nextServiceKm: Number(form.nextServiceKm) || 0,
       fitnessExp: form.fitnessExp || null,
       driver: form.driver || '',
-      ward: form.ward || null,
       dumpingPoint: form.dumpingPoint ? Number(form.dumpingPoint) : null,
     })
     setBusy(false)
@@ -430,19 +464,12 @@ function VanForm({ initial, collectors, onClose, onSave }) {
         </FormRow>
         <FieldError>{fieldError('odometer')}</FieldError>
         <FormRow>
-          <Field half as="select" label={t('fleet.form.ward')} value={form.ward} disabled={busy}
-            onChange={(e) => setForm((f) => ({ ...f, ward: e.target.value, dumpingPoint: '' }))}
-            options={[{ value: '', label: '—' }, ...(wards || []).map((w) => ({ value: w.id, label: wardName(w.id) }))]} />
           <Field half as="select" label={t('fleet.form.dumpingPoint')} value={form.dumpingPoint} onChange={set('dumpingPoint')}
             disabled={busy} hint={t('fleet.form.dumpingPointHint')}
             options={[{ value: '', label: '—' }, ...points.map((p) => ({ value: String(p.id), label: localName(p) }))]} />
-        </FormRow>
-        <FieldError>{fieldError('ward') || fieldError('dumpingPoint')}</FieldError>
-        <FormRow>
-          <Field half as="select" label={t('fleet.form.status')} value={form.status} onChange={set('status')} disabled={busy} options={VAN_STATUSES.map((s) => ({ value: s, label: t(`status.${s}`) }))} />
           <Field half label={t('fleet.form.fitnessExpiry')} type="date" value={form.fitnessExp || ''} onChange={set('fitnessExp')} disabled={busy} />
         </FormRow>
-        <FieldError>{fieldError('fitnessExp')}</FieldError>
+        <FieldError>{fieldError('ward') || fieldError('dumpingPoint') || fieldError('fitnessExp')}</FieldError>
         <ErrorNote error={error} />
         <ModalActions>
           <button type="button" className="btn btn-ghost" onClick={onClose} disabled={busy}>{t('common.cancel')}</button>

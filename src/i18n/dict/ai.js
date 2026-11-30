@@ -25,7 +25,7 @@ export default {
     'ai.answer.fleet': '{count} van(s) need attention (service due or in maintenance).',
     'ai.answer.complaints': 'There are {count} active complaint tickets.',
     'ai.answer.collection': 'Collected {paid} of {billed} billed ({rate} charge rate).',
-    'ai.answer.households': '{count} households are registered. Customer reports break this down by ward and road.',
+    'ai.answer.households': '{count} households are registered. Household reports break this down by ward and road.',
     'ai.answer.fallback': 'I can help with dues, fleet/maintenance, complaints, and collection rates — try one of the shortcuts below.',
 
     'ai.go.billing': 'View billing',

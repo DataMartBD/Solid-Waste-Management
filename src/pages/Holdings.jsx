@@ -16,10 +16,8 @@ import {
 } from '../components/Icons.jsx'
 import { AddToRouteModal } from '../components/RouteAssign.jsx'
 import { canAccess } from '../access.js'
+import { myWardIds } from '../utils/agencies.js'
 
-// Derived server-side from the households on each holding, so it cannot go
-// stale the way a stored column would.
-const SERVICE_TONES = { full: 'ok', partial: 'warn', none: 'muted' }
 
 // A building is only routable once someone has confirmed where it actually is.
 // Until then it has no coordinates at all — never a placeholder, because a
@@ -80,14 +78,14 @@ export function captureFix() {
 }
 
 export default function Holdings() {
-  const { t, n, taka, localName } = useLang()
+  const { t, n, taka, localName, lang } = useLang()
   const { canWrite: roleWrites, user, isAdmin, isBillCollector } = useAuth()
   // A Bill Collector reads the register to find who owes; they do not edit it.
   const canWrite = roleWrites && !isBillCollector
   const [importing, setImporting] = useState(false)
   // QR stickers to print: one holding, or every holding in the list.
   const [printing, setPrinting] = useState(null)
-  const { catalog, routes: allRoutes = [] } = useData()
+  const { catalog, agencies = [], routes: allRoutes = [] } = useData()
   const navigate = useNavigate()
   // Putting holdings on a route from here: office roles only, as on Route Plan.
   const canRoute = canAccess('/app/route-plan', user)
@@ -104,6 +102,7 @@ export default function Holdings() {
   const [cityFilter, setCityFilter] = useState('')
   const [ward, setWard] = useState('')
   const [service, setService] = useState('')
+  const [holdStatus, setHoldStatus] = useState('')  // '', 'active' or 'inactive'
 
   // --- pin verification, which belongs to the building ------------------- //
   // A GPS reading in a narrow lane is a claim, not a fact — so it is shown to
@@ -173,18 +172,36 @@ export default function Holdings() {
 
   useEffect(() => { load() }, [load])
 
-  // The route filter is applied to what was loaded (the server filters city,
-  // ward and service); everything below reads `shown`.
-  const shown = useMemo(() => (
-    onRoute === 'none' ? rows.filter((r) => !r.routeId)
-      : onRoute === 'on' ? rows.filter((r) => r.routeId) : rows
-  ), [rows, onRoute])
+  // One click flips a holding between active and inactive.
+  const [toggling, setToggling] = useState(null)  // id of the holding being saved
+  async function toggleStatus(row) {
+    const next = row.status === 'active' ? 'inactive' : 'active'
+    if (!window.confirm(t(next === 'active' ? 'common.confirmMakeActive' : 'common.confirmMakeInactive', { name: row.holdingNo || row.id }))) return
+    setToggling(row.id)
+    try {
+      await api.update(row.id, { status: next })
+      setRows((list) => list.map((r) => (r.id === row.id ? { ...r, status: next } : r)))
+      setError('')
+    } catch (err) {
+      setError(err?.fieldError?.('status') || err?.detail || t('common.requestFailed'))
+    } finally {
+      setToggling(null)
+    }
+  }
+
+  // The route and active/inactive filters are applied to what was loaded (the
+  // server filters city, ward and service); everything below reads `shown`.
+  const shown = useMemo(() => rows
+    .filter((r) => (onRoute === 'none' ? !r.routeId : onRoute === 'on' ? r.routeId : true))
+    .filter((r) => !holdStatus || r.status === holdStatus), [rows, onRoute, holdStatus])
   const stats = useMemo(() => {
     const total = rows.length
     const served = rows.filter((r) => r.serviceStatus !== 'none').length
     const unverified = rows.filter((r) => !r.verified).length
     const families = rows.reduce((sum, r) => sum + (r.householdCount || 0), 0)
-    return { total, served, unverified, families }
+    const active = rows.filter((r) => r.status === 'active').length
+    const inactive = rows.filter((r) => r.status === 'inactive').length
+    return { total, served, unverified, families, active, inactive }
   }, [rows])
 
   // The register is a DataTable now: sorting, paging and the whole-list search
@@ -194,14 +211,22 @@ export default function Holdings() {
   // The filter picks a city first, then one of its wards as a plain number —
   // the country's ~3,500 wards in one list could not be told apart. Only
   // cities with wards in the catalog (the user's scope) are offered.
+  // The ward filter offers only the wards this account works in (its own
+  // wards, its zone's, its city's or its agency's) — the same rule as the
+  // holding editor and Route Plan.
+  const myWards = useMemo(() => {
+    const all = catalog?.wards || []
+    const mine = myWardIds(user, all, agencies)
+    return mine ? all.filter((w) => mine.includes(w.id)) : all
+  }, [catalog, user, agencies])
   const filterCities = useMemo(() => {
-    const ids = new Set((catalog?.wards || []).map((w) => w.city))
+    const ids = new Set(myWards.map((w) => w.city))
     return [...ids].map((id) => citiesById.get(id)).filter(Boolean)
       .sort((a, b) => String(localName(a)).localeCompare(String(localName(b))))
-  }, [catalog, citiesById, localName])
+  }, [myWards, citiesById, localName])
   const sortedWards = useMemo(
-    () => (cityFilter ? sortWards((catalog?.wards || []).filter((w) => w.city === cityFilter), () => '') : []),
-    [catalog, cityFilter],
+    () => (cityFilter ? sortWards(myWards.filter((w) => w.city === cityFilter), () => '') : []),
+    [myWards, cityFilter],
   )
   // Column, export and filter all show the ward's number, falling back to its
   // name, then its id.
@@ -254,25 +279,6 @@ export default function Holdings() {
       ),
     },
     {
-      id: 'geo',
-      // One column, not two: they are a single address line read top down, and
-      // splitting them would push the register past the width it fits in. The
-      // accessor is both names joined so the whole-table search finds a holding
-      // by its thana, not only by its district, and sorting groups by district.
-      accessorFn: (row) => [districtText(row), row.thana].filter(Boolean).join(' '),
-      header: t('holdings.col.district'),
-      cell: ({ row }) => (districtText(row.original)
-        ? (
-          <>
-            <div>{districtText(row.original)}</div>
-            {row.original.thana && <div className="tiny muted-3">{row.original.thana}</div>}
-          </>
-        )
-        // Registered before the fields existed, and nothing in the data says
-        // which district a ward is in — so it is blank rather than guessed.
-        : <span className="muted-3">—</span>),
-    },
-    {
       accessorKey: 'ward',
       header: t('holdings.col.ward'),
       cell: ({ row }) => wardText(row.original.ward),
@@ -290,7 +296,9 @@ export default function Holdings() {
       header: t('holdings.col.road'),
       cell: ({ row }) => (
         <>
-          <div>{row.original.road}</div>
+          <div>{row.original.road
+            ? (lang === 'bn' && catalog?.roadNamesBn?.[row.original.road]) || row.original.road
+            : <span className="muted-3">—</span>}</div>
           {row.original.lane && <div className="tiny muted-3">{row.original.lane}</div>}
         </>
       ),
@@ -345,13 +353,26 @@ export default function Holdings() {
         : <span className="tiny muted">—</span>),
     },
     {
-      accessorKey: 'serviceStatus',
-      header: t('holdings.col.service'),
-      cell: ({ row }) => (
-        <span className={`badge badge-${SERVICE_TONES[row.original.serviceStatus] || 'muted'}`}>
-          <span className="dot" />{t(`holdings.service.${row.original.serviceStatus}`)}
-        </span>
-      ),
+      accessorKey: 'status',
+      header: t('holdings.col.status'),
+      meta: { stopClick: true },
+      cell: ({ row }) => {
+        const r = row.original
+        const on = r.status === 'active'
+        const badge = (
+          <span className={`badge ${on ? 'badge-ok' : 'badge-muted'}`}>
+            <span className="dot" />{t(`status.${r.status}`)}
+          </span>
+        )
+        return canWrite ? (
+          <button type="button" disabled={toggling === r.id} aria-pressed={on}
+            title={t(on ? 'holdings.makeInactive' : 'holdings.makeActive')}
+            onClick={() => toggleStatus(r)}
+            style={{ background: 'none', border: 0, padding: 0, cursor: 'pointer' }}>
+            {badge}
+          </button>
+        ) : badge
+      },
     },
     {
       id: 'actions',
@@ -397,7 +418,7 @@ export default function Holdings() {
       ),
     },
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  ], [t, n, taka, canWrite, navigate, wardText, cityText, districtText, routeName, canRoute, picked, shown, togglePick])
+  ], [t, n, taka, lang, catalog, canWrite, navigate, wardText, cityText, districtText, routeName, canRoute, picked, shown, togglePick, toggling])
 
   const exportColumns = [
     { key: 'id', label: t('holdings.col.id') },
@@ -417,6 +438,7 @@ export default function Holdings() {
     { key: 'effectiveCharge', label: t('holdings.col.charge') },
     { key: 'dues', label: t('households.field.duesOutstanding') },
     { key: 'serviceStatus', label: t('holdings.col.service') },
+    { key: 'status', label: t('holdings.col.status'), get: (r) => t(`status.${r.status}`) },
   ]
 
   return (
@@ -455,11 +477,12 @@ export default function Holdings() {
         <ImportModal onClose={() => setImporting(false)} onDone={() => { setImporting(false); load() }} />
       )}
 
-      <div className="stat-grid">
-        <StatCard icon={<IconHome size={18} />} label={t('holdings.stat.total')} value={n(stats.total)} sub={t('holdings.stat.totalSub')} />
-        <StatCard icon={<IconCheck size={18} />} label={t('holdings.stat.served')} value={n(stats.served)} sub={t('holdings.stat.servedSub')} tone="ok" />
-        <StatCard icon={<IconAlert size={18} />} label={t('holdings.stat.unverified')} value={n(stats.unverified)} sub={t('holdings.stat.unverifiedSub')} tone="warn" />
-        <StatCard icon={<IconHome size={18} />} label={t('holdings.stat.families')} value={n(stats.families)} sub={t('holdings.stat.familiesSub')} />
+      {/* The same cards, made short: label and figure on one line. */}
+      <div className="stat-grid stat-compact">
+        <StatCard icon={<IconHome size={16} />} label={t('holdings.stat.total')} value={n(stats.total)} />
+        <StatCard icon={<IconCheck size={16} />} label={t('holdings.stat.served')} value={n(stats.served)} tone="ok" />
+        <StatCard icon={<IconAlert size={16} />} label={t('holdings.stat.unverified')} value={n(stats.unverified)} tone="warn" />
+        <StatCard icon={<IconHome size={16} />} label={t('holdings.stat.families')} value={n(stats.families)} />
       </div>
 
       {/* Same toolbar + full-width card the Households page uses, so the two
@@ -473,6 +496,16 @@ export default function Holdings() {
             ['none', t('holdings.service.none')],
           ].map(([k, l]) => (
             <button key={k || 'all'} type="button" className={service === k ? 'on' : ''} onClick={() => setService(k)}>{l}</button>
+          ))}
+        </div>
+        <div className="seg">
+          {[
+            ['', t('holdings.filter.allStatus')],
+            ['active', `${t('holdings.filter.active')} (${n(stats.active)})`],
+            ['inactive', `${t('holdings.filter.inactive')} (${n(stats.inactive)})`],
+          ].map(([k, l]) => (
+            <button key={k || 'all'} type="button" className={holdStatus === k ? 'on' : ''}
+              onClick={() => setHoldStatus(k)}>{l}</button>
           ))}
         </div>
         {/* Typed into, not scrolled: there are some 330 cities and pourashavas.
@@ -555,12 +588,21 @@ export default function Holdings() {
 }
 
 export function HoldingForm({ holding, catalog, onClose, onSaved }) {
-  const { t } = useLang()
+  const { t, lang } = useLang()
+  const { user } = useAuth() || {}
+  const { agencies = [] } = useData() || {}
   const isNew = !holding?.id
+  // Only the wards this account works in; a holding being edited keeps its own.
+  const wardChoices = useMemo(() => {
+    const all = catalog?.wards || []
+    const mine = myWardIds(user, all, agencies)
+    return mine ? all.filter((w) => mine.includes(w.id) || w.id === holding?.ward) : all
+  }, [catalog, user, agencies, holding])
   const [form, setForm] = useState({
     ward: holding?.ward || '',
     road: holding?.road || '',
     holdingNo: holding?.holdingNo || '',
+    ownerRole: holding?.ownerRole || 'owner',
     ownerName: holding?.ownerName || '',
     ownerPhone: holding?.ownerPhone || '',
     floors: holding?.floors ?? '',
@@ -582,7 +624,7 @@ export function HoldingForm({ holding, catalog, onClose, onSaved }) {
     e.preventDefault()
     if (busy) return
     if (!form.ward) { setError(t('holdings.wardRequired')); return }
-    if (!form.road.trim()) { setError(t('holdings.roadRequired')); return }
+    if (!form.road.trim() && roads.length > 0) { setError(t('holdings.roadRequired')); return }
     if (!form.holdingNo.trim()) { setError(t('holdings.holdingNoRequired')); return }
     if (!form.ownerName.trim()) { setError(t('holdings.ownerRequired')); return }
 
@@ -614,30 +656,37 @@ export function HoldingForm({ holding, catalog, onClose, onSaved }) {
       width={620}
     >
       <form onSubmit={submit}>
-        <FormSection title={t('holdings.group.address')} first>
+        {/* Same order as the holding editor: Holding No first, then the owner,
+            then the address. */}
+        <FormSection title={t('holdings.group.owner')} first>
           <FormRow>
-            <Field half as="select" label={t('holdings.col.ward')} value={form.ward} onChange={set('ward')}
-              options={[{ value: '', label: '—' }, ...(catalog?.wards || []).map((w) => ({ value: w.id, label: w.name }))]} />
-            <Field half label={t('holdings.col.road')} value={form.road} onChange={set('road')}
-              list="quick-road-names" placeholder={t('holdings.roadPlaceholder')} disabled={!form.ward} />
-            <datalist id="quick-road-names">
-              {roads.map((name) => <option key={name} value={name} />)}
-            </datalist>
+            <Field half label={t('holdings.col.holdingNo')} value={form.holdingNo} onChange={set('holdingNo')}
+              placeholder="142/B" autoFocus={isNew} />
+            <Field half as="select" label={t('holdings.ownerRole')} value={form.ownerRole} onChange={set('ownerRole')}
+              options={['owner', 'president', 'secretary'].map((v) => ({ value: v, label: t(`holdings.ownerRole.${v}`) }))} />
           </FormRow>
           <FormRow>
-            <Field half label={t('holdings.col.holdingNo')} value={form.holdingNo} onChange={set('holdingNo')} placeholder="142/B" />
+            <Field half label={t('holdings.ownerName')} value={form.ownerName} onChange={set('ownerName')}
+              hint={t('holdings.ownerRoleHint')} />
+            <Field half label={t('holdings.ownerPhone')} value={form.ownerPhone} onChange={set('ownerPhone')} placeholder="01XXXXXXXXX" />
+          </FormRow>
+        </FormSection>
+
+        <FormSection title={t('holdings.group.address')}>
+          <FormRow>
+            <Field half as="select" label={t('holdings.col.ward')} value={form.ward} onChange={set('ward')}
+              options={[{ value: '', label: '—' }, ...wardChoices.map((w) => ({ value: w.id, label: w.name }))]} />
+            <Field half as="select" label={t('holdings.col.road')} value={form.road} onChange={set('road')}
+              disabled={!form.ward}
+              hint={form.ward && roads.length === 0 ? t('holdings.noRoadInWard') : undefined}
+              options={[{ value: '', label: '—' }, ...roads.map((name) => ({
+                value: name, label: (lang === 'bn' && catalog?.roadNamesBn?.[name]) || name,
+              }))]} />
           </FormRow>
           <FormRow>
             <Field half label={t('holdings.floors')} type="number" min="0" value={form.floors} onChange={set('floors')} />
             <Field half label={t('holdings.unitsTotal')} type="number" min="0" value={form.unitsTotal} onChange={set('unitsTotal')}
               hint={t('holdings.unitsHint')} />
-          </FormRow>
-        </FormSection>
-
-        <FormSection title={t('holdings.group.owner')}>
-          <FormRow>
-            <Field half label={t('holdings.ownerName')} value={form.ownerName} onChange={set('ownerName')} />
-            <Field half label={t('holdings.ownerPhone')} value={form.ownerPhone} onChange={set('ownerPhone')} placeholder="01XXXXXXXXX" />
           </FormRow>
           <Field as="textarea" label={t('holdings.notes')} value={form.notes} onChange={set('notes')} />
         </FormSection>
