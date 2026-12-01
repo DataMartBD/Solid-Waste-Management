@@ -68,7 +68,13 @@ class DataEntryTests(TestCase):
         self.assertEqual(res.json()["enteredBy"], "Entry One")
 
     def test_other_endpoints_are_closed(self):
-        client = self.client_for(self.me)
+        # A real token: the gate sits in authentication, which
+        # `force_authenticate` skips.
+        from rest_framework_simplejwt.tokens import RefreshToken
+
+        client = APIClient()
+        client.credentials(HTTP_AUTHORIZATION=f"Bearer {RefreshToken.for_user(self.me).access_token}")
+        self.assertEqual(client.get("/api/holdings/").status_code, 200)
         for path in ("/api/routes/", "/api/visits/", "/api/bills/", "/api/complaints/",
                      "/api/collectors/", "/api/holdings/unplanned/"):
             self.assertEqual(client.get(path).status_code, 403, path)
@@ -87,6 +93,7 @@ class DataEntryTests(TestCase):
         boss.scope_wards.add(self.ward)
         res = self.client_for(boss).post("/api/users/", {
             "phone": "01700000104", "name": "New Entry", "role": "data_entry",
+            "password": "Entry-pass-2026",
             "scopeKind": "ward", "scopeWards": [self.ward.id],
         }, format="json")
         self.assertEqual(res.status_code, 201, res.content)
