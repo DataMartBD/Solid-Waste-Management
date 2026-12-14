@@ -398,13 +398,12 @@ export default function HoldingEditor() {
     if (!form.holdingNo.trim()) { setError(t('holdings.holdingNoRequired')); return }
     if (!form.ownerName.trim()) { setError(t('holdings.ownerRequired')); return }
 
-    // Each flat filled in needs its flat number and a valid mobile.
+    // Each flat filled in needs a name; the mobile is optional but, if typed, must be valid.
     const problems = {}
     sent.forEach(({ r, index }) => {
       const row = {}
       if (!r.head.trim()) row.head = t('holdings.family.headRequired')
-      if (!r.phone.trim()) row.phone = t('holdings.flatTable.phoneRequired')
-      else if (!/^01\d{9}$/.test(r.phone.trim())) row.phone = t('holdings.phoneHint')
+      if (r.phone.trim() && !/^01\d{9}$/.test(r.phone.trim())) row.phone = t('holdings.phoneHint')
       if (Object.keys(row).length) problems[index] = row
     })
     if (Object.keys(problems).length) {
@@ -789,7 +788,7 @@ export default function HoldingEditor() {
                       <tr>
                         <th style={{ width: 44 }}>#</th>
                         <th>{t('holdings.flatTable.name')}<span className="req-mark"> *</span></th>
-                        <th>{t('holdings.flatTable.phone')}<span className="req-mark"> *</span></th>
+                        <th>{t('holdings.flatTable.phone')}</th>
                         <th>{t('holdings.flatTable.floor')}</th>
                         <th>{t('holdings.flatTable.unit')}</th>
                         {askUsage && <th>{t('holdings.flatTable.usage')}</th>}

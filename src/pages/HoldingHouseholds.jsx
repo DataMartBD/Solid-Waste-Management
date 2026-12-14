@@ -203,8 +203,7 @@ export default function HoldingHouseholds() {
   async function saveInline() {
     const errs = {}
     if (!inline.head.trim()) errs.head = t('holdings.family.headRequired')
-    if (!inline.phone.trim()) errs.phone = t('holdings.flatTable.phoneRequired')
-    else if (!/^01\d{9}$/.test(inline.phone.trim())) errs.phone = t('holdings.phoneHint')
+    if (inline.phone.trim() && !/^01\d{9}$/.test(inline.phone.trim())) errs.phone = t('holdings.phoneHint')
     if (Object.keys(errs).length) { setInlineErrors(errs); return }
     setBusy(true)
     const result = await update('households', inline.id, {
@@ -256,7 +255,7 @@ export default function HoldingHouseholds() {
     },
     {
       accessorKey: 'phone',
-      header: <>{t('holdings.flatTable.phone')}<span className="req-mark"> *</span></>,
+      header: t('holdings.flatTable.phone'),
       meta: { label: t('holdings.flatTable.phone') },
       cell: ({ row }) => (editingRow(row.original)
         ? cellInput('phone', { placeholder: '01XXXXXXXXX', inputMode: 'numeric', maxLength: 11, 'aria-label': t('holdings.flatTable.phone'), width: 130 })

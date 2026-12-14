@@ -393,24 +393,10 @@ class HoldingSerializer(SwmsModelSerializer):
         self._check_geography(attrs)
         self._resolve_road(attrs)
         self._check_family_ids(attrs)
-        self._check_new_customer_phones(attrs)
         self._check_flats(attrs)
         self._check_single_point(attrs)
         self._check_units(attrs)
         return attrs
-
-    def _check_new_customer_phones(self, attrs):
-        """A customer added here needs a mobile number (name and mobile are the
-        two things the customer table asks for). Customers saved before are not
-        held to it, so an old record without one can still be edited."""
-        rows = attrs.get("households") or []
-        errors = [
-            {"phone": "Enter the mobile number."}
-            if not (row.get("id") or "").strip() and not (row.get("phone") or "").strip() else {}
-            for row in rows
-        ]
-        if any(errors):
-            raise serializers.ValidationError({"households": errors})
 
     def _single_point(self, attrs) -> bool:
         # A new building sent with customers but no choice registers its flats
