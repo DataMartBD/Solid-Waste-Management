@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useNavigate, useSearchParams } from 'react-router-dom'
 import { PageHeader, StatCard, EmptyState } from '../components/ui.jsx'
 import DataTable from '../components/DataTable.jsx'
@@ -9,7 +9,6 @@ import { holdings as api } from '../api/endpoints.js'
 import { useAuth } from '../context/AuthContext.jsx'
 import { useData } from '../context/DataContext.jsx'
 import { useLang } from '../i18n/index.jsx'
-import VerifyLocationModal from '../components/VerifyLocationModal.jsx'
 import { QrPrintModal } from '../components/QrLabels.jsx'
 import {
   IconHome, IconPlus, IconCheck, IconAlert, IconMap, IconClipboard, IconDownload, IconQr, IconRoute,
@@ -17,6 +16,9 @@ import {
 import { AddToRouteModal } from '../components/RouteAssign.jsx'
 import { canAccess } from '../access.js'
 import { myWardIds } from '../utils/agencies.js'
+
+// Carries Leaflet: downloaded the first time someone clicks Verify, not with the page.
+const VerifyLocationModal = lazy(() => import('../components/VerifyLocationModal.jsx'))
 
 
 // A building is only routable once someone has confirmed where it actually is.
@@ -563,6 +565,7 @@ export default function Holdings() {
       )}
 
       {verifying && (
+        <Suspense fallback={null}>
         <VerifyLocationModal
           // The modal was written against a household. A holding carries the
           // same facts under different names, so it is adapted here rather than
@@ -581,6 +584,7 @@ export default function Holdings() {
           onConfirm={commitVerification}
           onClose={closeVerify}
         />
+        </Suspense>
       )}
 
     </div>

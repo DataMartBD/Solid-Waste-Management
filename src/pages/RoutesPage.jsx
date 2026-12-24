@@ -1,20 +1,15 @@
 import { useState, useEffect, useMemo, useCallback } from 'react'
 import { createPortal } from 'react-dom'
-import { MapContainer, TileLayer, Polyline, Marker, Tooltip, Popup, useMap } from 'react-leaflet'
+import { MapContainer, Polyline, Marker, Tooltip, Popup } from 'react-leaflet'
 import L from 'leaflet'
 import 'leaflet/dist/leaflet.css'
 import { PageHeader, StatCard, Status } from '../components/ui.jsx'
 import { IconRoute, IconClock, IconCheck, IconAlert, IconQr, IconArrow, IconMap, IconTruck, IconExpand, IconMinimize } from '../components/Icons.jsx'
-import { MapResizer } from '../components/mapUtils.jsx'
+import { BaseTiles, FitToPoints, MapResizer } from '../components/mapUtils.jsx'
+import MapFilters, { duesOptions, matchesDues, useDebounced } from '../components/MapFilters.jsx'
 import { useData } from '../context/DataContext.jsx'
-import { useTheme } from '../context/ThemeContext.jsx'
 import { useLang } from '../i18n/index.jsx'
 import { assignmentFor, collectorForRoute, dayOf, today, VISIT_STATUS } from '../utils/collection.js'
-
-const TILES = {
-  light: { url: 'https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png', attribution: '&copy; OpenStreetMap &copy; CARTO' },
-  dark: { url: 'https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png', attribution: '&copy; OpenStreetMap &copy; CARTO' },
-}
 
 export default function RoutesPage() {
   const { collectors, holdings, visits, routes: routePlan, assignments, api, act, ready } = useData()
@@ -24,6 +19,10 @@ export default function RoutesPage() {
   const [rounds, setRounds] = useState([])
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState(null)
+  // Page filters: which route cards are listed.
+  const [pageFilters, setPageFilters] = useState({ q: '', ward: '', collector: '' })
+  const setPageFilter = (key, value) => setPageFilters((f) => ({ ...f, [key]: value }))
+  const pageQuery = useDebounced(pageFilters.q).trim().toLowerCase()
   const day = today()
 
   // Only collectors who actually hold a plan have a round to read; asking for the
@@ -113,8 +112,26 @@ export default function RoutesPage() {
     }
   }).filter((r) => r.total > 0)
 
-  const totalStops = routes.reduce((a, r) => a + r.total, 0)
-  const doneStops = routes.reduce((a, r) => a + r.visited, 0)
+  // Options come from today's routes, so a choice never lists an empty result.
+  const wardChoices = [...new Set(routes.map((r) => r.ward).filter(Boolean))].sort()
+  const collectorChoices = [...new Map(routes.filter((r) => r.collector)
+    .map((r) => [r.collector.id, r.collector.name])).entries()].sort((a, b) => a[1].localeCompare(b[1]))
+  const shown = routes.filter((r) => {
+    if (pageFilters.ward && r.ward !== pageFilters.ward) return false
+    if (pageFilters.collector === '__none__' && r.collector) return false
+    if (pageFilters.collector && pageFilters.collector !== '__none__' && r.collector?.id !== pageFilters.collector) return false
+    if (pageQuery) {
+      const inRoute = `${r.name} ${r.id}`.toLowerCase().includes(pageQuery)
+      const inStops = r.stops.some((s) => `${s.holding} ${s.holdingNo || ''} ${s.head || ''}`.toLowerCase().includes(pageQuery))
+      if (!inRoute && !inStops) return false
+    }
+    return true
+  })
+  const pageFiltered = Boolean(pageFilters.q || pageFilters.ward || pageFilters.collector)
+
+  // The figures describe the routes on screen.
+  const totalStops = shown.reduce((a, r) => a + r.total, 0)
+  const doneStops = shown.reduce((a, r) => a + r.visited, 0)
 
   const isOpen = (i, id) => open === id || (open === null && i === 0)
   const toggle = (id) => setOpen((o) => (o === id ? '__none__' : id))
@@ -137,14 +154,41 @@ export default function RoutesPage() {
       )}
 
       <div className="stat-grid stat-compact" style={{ marginBottom: 24 }}>
-        <StatCard icon={<IconRoute size={18} />} label={t('routes.stat.activeRoutes')} value={n(routes.length)} sub={t('routes.stat.acrossWards')} />
+        <StatCard icon={<IconRoute size={18} />} label={t('routes.stat.activeRoutes')} value={n(shown.length)} sub={t('routes.stat.acrossWards')} />
         <StatCard icon={<IconCheck size={18} />} tone="ok" label={t('routes.stat.stopsVisited')} value={`${n(doneStops)}/${n(totalStops)}`} sub={t('routes.stat.ofTodaysPlan', { pct: percent(totalStops ? Math.round((doneStops / totalStops) * 100) : 0) })} progress={totalStops ? (doneStops / totalStops) * 100 : 0} />
         <StatCard icon={<IconClock size={18} />} tone="info" label={t('routes.stat.pendingStops')} value={n(totalStops - doneStops)} sub={t('routes.stat.notYetVisited')} />
         <StatCard icon={<IconAlert size={18} />} tone="warn" label={t('routes.stat.sensitiveAvoided')} value={n(7)} sub={t('routes.stat.schoolsHospitals')} />
       </div>
 
+      <div className="card card-pad row gap-8 wrap routes-filter-bar" style={{ marginBottom: 16 }}>
+        <input className="input grow" type="search" value={pageFilters.q} style={{ minWidth: 220 }}
+          placeholder={t('routes.filters.pageSearch')} aria-label={t('routes.filters.pageSearch')}
+          onChange={(e) => setPageFilter('q', e.target.value)} />
+        <select className="select" style={{ width: 'auto' }} value={pageFilters.ward} aria-label={t('mapFilters.ward')}
+          onChange={(e) => setPageFilter('ward', e.target.value)}>
+          <option value="">{t('mapFilters.allWards')}</option>
+          {wardChoices.map((w) => <option key={w} value={w}>{wardName(w)}</option>)}
+        </select>
+        <select className="select" style={{ width: 'auto' }} value={pageFilters.collector} aria-label={t('routes.filters.collector')}
+          onChange={(e) => setPageFilter('collector', e.target.value)}>
+          <option value="">{t('routes.filters.allCollectors')}</option>
+          <option value="__none__">{t('routes.unassigned')}</option>
+          {collectorChoices.map(([id, name]) => <option key={id} value={id}>{name}</option>)}
+        </select>
+        {pageFiltered && (
+          <button className="btn btn-ghost btn-sm" onClick={() => setPageFilters({ q: '', ward: '', collector: '' })}>
+            {t('mapFilters.reset')}
+          </button>
+        )}
+        <span className="tiny muted">{t('routes.filters.routesShown', { shown: n(shown.length), total: n(routes.length) })}</span>
+      </div>
+
+      {pageFiltered && !shown.length && (
+        <div className="card card-pad center muted" style={{ padding: '32px 16px' }}>{t('routes.filters.noMatch')}</div>
+      )}
+
       <div className="grid" style={{ gap: 16 }}>
-        {routes.map((r, i) => {
+        {shown.map((r, i) => {
           const pct = r.total ? Math.round((r.visited / r.total) * 100) : 0
           const opened = isOpen(i, r.id)
           const next = r.nextIdx >= 0 ? r.stops[r.nextIdx] : null
@@ -264,20 +308,6 @@ const truckIcon = L.divIcon({
   iconSize: [34, 34], iconAnchor: [17, 17],
 })
 
-// Fit the map to the route stops (and fix sizing when it mounts inside the card).
-function MapSetup({ coords }) {
-  const map = useMap()
-  useEffect(() => {
-    const t = setTimeout(() => {
-      map.invalidateSize()
-      if (coords.length === 1) map.setView(coords[0], 15)
-      else if (coords.length > 1) map.fitBounds(L.latLngBounds(coords), { padding: [55, 55], maxZoom: 16 })
-    }, 60)
-    return () => clearTimeout(t)
-  }, [map, coords])
-  return null
-}
-
 const lerp = (a, b, t) => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t]
 function alongPath(coords, f) {
   if (coords.length < 2) return coords[0]
@@ -305,25 +335,46 @@ function MovingCollector({ coords }) {
   return <Marker position={pos} icon={truckIcon} interactive={false} zIndexOffset={1000} />
 }
 
+const NO_MAP_FILTERS = { q: '', road: '', dues: 'all', visit: 'all', truck: true }
+
 function RouteMap({ route }) {
-  const { theme } = useTheme()
   const { t, n, digits, taka, time } = useLang()
   const [fs, setFs] = useState(false)
-  const tiles = TILES[theme === 'dark' ? 'dark' : 'light']
+  const [filters, setFilters] = useState(NO_MAP_FILTERS)
+  const setFilter = (key, value) => setFilters((f) => ({ ...f, [key]: value }))
+  const query = useDebounced(filters.q).trim().toLowerCase()
   const stops = route.stops
-  // a stop can only be mapped once its location is verified
-  const plotted = stops.filter((s) => typeof s.lat === 'number' && typeof s.lng === 'number')
-  const coords = plotted.map((s) => [s.lat, s.lng])
+  // a stop can only be mapped once its location is verified. Memoised: these
+  // arrays were rebuilt on every render, and the map re-framed itself each time.
+  const plotted = useMemo(
+    () => stops.filter((s) => typeof s.lat === 'number' && typeof s.lng === 'number'),
+    [stops],
+  )
   // Split by each stop's own state, never by a count. `route.visited` is a
   // tally, and completed stops are rarely a prefix of the walking order, so
   // slicing by it drew a solid "already collected" line straight through pins
   // badged Pending — and `coords` (verified stops only) does not even share an
   // index base with `stops`.
-  const solid = plotted.filter((s) => s.visitStatus !== 'pending').map((s) => [s.lat, s.lng])
-  const dashed = plotted.filter((s) => s.visitStatus === 'pending').map((s) => [s.lat, s.lng])
+  // The lines always show the whole walk; the filters only hide pins.
+  const solid = useMemo(() => plotted.filter((s) => s.visitStatus !== 'pending').map((s) => [s.lat, s.lng]), [plotted])
+  const dashed = useMemo(() => plotted.filter((s) => s.visitStatus === 'pending').map((s) => [s.lat, s.lng]), [plotted])
   const stateOf = (idx, s) => s.visitStatus === 'collected' ? 'done'
     : s.visitStatus === 'skipped' ? 'skip'
     : idx === route.nextIdx ? 'next' : 'pend'
+
+  const roadOptions = useMemo(
+    () => [...new Set(plotted.map((s) => s.road).filter(Boolean))].sort((a, b) => a.localeCompare(b)),
+    [plotted],
+  )
+  const visible = useMemo(() => plotted.filter((s) => {
+    if (filters.road && s.road !== filters.road) return false
+    if (!matchesDues(filters.dues, s.dues)) return false
+    if (filters.visit !== 'all' && s.visitStatus !== filters.visit) return false
+    if (query && !`${s.holding} ${s.holdingNo || ''} ${s.head || ''}`.toLowerCase().includes(query)) return false
+    return true
+  }), [plotted, filters.road, filters.dues, filters.visit, query])
+  const filtered = JSON.stringify(filters) !== JSON.stringify(NO_MAP_FILTERS)
+  const fitKey = `${route.id}|${plotted.length}|${filters.road}|${filters.dues}|${filters.visit}|${query}|${fs}`
 
   useEffect(() => {
     if (!fs) return
@@ -335,13 +386,14 @@ function RouteMap({ route }) {
 
   const mapInner = (
     <>
-      <MapContainer key={fs ? 'fs' : 'inline'} center={coords[0] || [22.836, 89.53]} zoom={14} scrollWheelZoom style={{ height: '100%', width: '100%' }}>
-        <TileLayer key={theme} url={tiles.url} attribution={tiles.attribution} />
-        <MapSetup coords={coords} />
+      <MapContainer key={fs ? 'fs' : 'inline'} center={plotted[0] ? [plotted[0].lat, plotted[0].lng] : [22.836, 89.53]} zoom={14}
+        scrollWheelZoom style={{ height: '100%', width: '100%' }}>
+        <BaseTiles />
+        <FitToPoints points={visible.length ? visible : plotted} fitKey={fitKey} maxZoom={16} padding={55} />
         <MapResizer watch={fs} />
         {dashed.length > 1 && <Polyline positions={dashed} pathOptions={{ color: '#94a39b', weight: 4, dashArray: '2 11', lineCap: 'round' }} />}
         {solid.length > 1 && <Polyline positions={solid} pathOptions={{ color: '#0f7b4e', weight: 5, lineCap: 'round', lineJoin: 'round' }} />}
-        {plotted.map((s) => {
+        {visible.map((s) => {
           const idx = stops.indexOf(s) // keep the stop number from the planned order
           const st = stateOf(idx, s)
           return (
@@ -353,7 +405,7 @@ function RouteMap({ route }) {
             </Marker>
           )
         })}
-        {solid.length > 1 && <MovingCollector coords={solid} />}
+        {filters.truck && solid.length > 1 && <MovingCollector coords={solid} />}
       </MapContainer>
       <button className="map-fs-btn" onClick={() => setFs((v) => !v)}>
         {fs ? <><IconMinimize size={15} /> {t('routes.exitFullscreen')}</> : <><IconExpand size={15} /> {t('routes.fullscreen')}</>}
@@ -369,10 +421,37 @@ function RouteMap({ route }) {
     </div>
   )
 
+  const panel = (
+    <aside className="route-map-side">
+      <MapFilters bare
+        search={filters.q} onSearch={(v) => setFilter('q', v)} searchPlaceholder={t('routes.filters.mapSearch')}
+        onChange={setFilter} onReset={() => setFilters(NO_MAP_FILTERS)} filtered={filtered}
+        selects={[
+          { key: 'road', label: t('mapFilters.road'), value: filters.road, options: [
+            { value: '', label: t('mapFilters.allRoads') },
+            ...roadOptions.map((r) => ({ value: r, label: r })),
+          ] },
+          { key: 'dues', label: t('mapFilters.dues'), value: filters.dues, options: duesOptions(t) },
+          { key: 'visit', label: t('routes.filters.visit'), value: filters.visit, options: [
+            { value: 'all', label: t('routes.filters.visitAll') },
+            { value: 'collected', label: t('routes.filters.visitCollected') },
+            { value: 'skipped', label: t('routes.filters.visitSkipped') },
+            { value: 'pending', label: t('routes.filters.visitPending') },
+          ] },
+        ]}
+        toggles={[{ key: 'truck', label: t('routes.filters.showTruck'), checked: filters.truck }]}
+        summary={t('routes.filters.showing', { shown: n(visible.length), total: n(plotted.length) })}
+      />
+    </aside>
+  )
+
   if (fs) {
     return createPortal(
       <div className="map-portal">
-        <div className="leaflet-shell" style={{ border: 'none', borderRadius: 0, flex: 1, minHeight: 0 }}>{mapInner}</div>
+        <div className="route-map-grid" style={{ flex: 1, minHeight: 0 }}>
+          <div className="leaflet-shell" style={{ border: 'none', borderRadius: 0, height: '100%' }}>{mapInner}</div>
+          {panel}
+        </div>
         {caption}
       </div>,
       document.body,
@@ -381,7 +460,10 @@ function RouteMap({ route }) {
 
   return (
     <div className="route-map">
-      <div className="leaflet-shell" style={{ border: 'none', borderRadius: 0, height: 440 }}>{mapInner}</div>
+      <div className="route-map-grid">
+        <div className="leaflet-shell route-map-canvas" style={{ border: 'none', borderRadius: 0 }}>{mapInner}</div>
+        {panel}
+      </div>
       {caption}
     </div>
   )

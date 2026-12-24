@@ -1,12 +1,13 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { memo, useEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
-import { MapContainer, TileLayer, Marker, Circle, useMap, useMapEvents } from 'react-leaflet'
+import { MapContainer, Marker, Circle, CircleMarker, Tooltip, useMap, useMapEvents } from 'react-leaflet'
 import L from 'leaflet'
 import 'leaflet/dist/leaflet.css'
 import { Modal, ModalActions } from './Modal.jsx'
-import { MapResizer } from './mapUtils.jsx'
+import { BaseTiles, MapResizer } from './mapUtils.jsx'
+import MapFilters, { duesOptions, matchesDues, useDebounced } from './MapFilters.jsx'
 import { IconMap, IconCheck, IconAlert, IconRefresh, IconExpand, IconMinimize } from './Icons.jsx'
-import { useTheme } from '../context/ThemeContext.jsx'
+import { useData } from '../context/DataContext.jsx'
 import { useLang } from '../i18n/index.jsx'
 
 // Location verification: capture the device position, show it on the map, let
@@ -16,11 +17,6 @@ import { useLang } from '../i18n/index.jsx'
 // never as an editable field. Pointing at a gate you can see is a judgement
 // someone standing there can make; typing six decimal places from a desk is not,
 // and a verified location has to mean the former.
-
-const TILES = {
-  light: { url: 'https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png', attribution: '&copy; OpenStreetMap &copy; CARTO' },
-  dark: { url: 'https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png', attribution: '&copy; OpenStreetMap &copy; CARTO' },
-}
 
 // Khulna, used only to frame the map before a reading arrives.
 const FALLBACK_CENTRE = [22.836, 89.53]
@@ -51,13 +47,51 @@ function ClickToPlace({ onPlace }) {
   return null
 }
 
+// Other holdings in the ward, as faint reference dots: "the next building on
+// this road is here" helps place the pin. A tap on a dot bubbles through to the
+// map (Leaflet's default for vector layers), so it still moves the pin — the
+// dots only answer to hover, with a tooltip.
+const NEIGHBOUR_PIN = { color: '#ffffff', weight: 1, fillColor: '#8a968f', fillOpacity: 0.75 }
+const NeighbourPins = memo(function NeighbourPins({ holdings }) {
+  return holdings.map((h) => (
+    <CircleMarker key={h.id} center={[h.lat, h.lng]} radius={5} pathOptions={NEIGHBOUR_PIN}>
+      <Tooltip direction="top" offset={[0, -4]}>{h.holdingNo || h.id}{h.ownerName ? ` · ${h.ownerName}` : ''}</Tooltip>
+    </CircleMarker>
+  ))
+})
+
 // `saving` covers the round trip to POST /{collection}/{id}/verify/ — the server
 // stamps who verified and when, and rejects a pin outside Bangladesh, so the
 // confirm button stays locked until it answers.
 export default function VerifyLocationModal({ household, verifierName, busy, saving, error, fix, onRecapture, onConfirm, onClose }) {
   const { t, n, digits, wardName } = useLang()
-  const { theme } = useTheme()
-  const tiles = TILES[theme === 'dark' ? 'dark' : 'light']
+  const { holdings } = useData() || {}
+
+  // --- neighbours and their filters ---------------------------------------- #
+  const noFilters = useMemo(() => ({
+    q: '', road: household?.road || '', dues: 'all', loc: 'all', neighbours: true, accuracy: true,
+  }), [household?.road])
+  const [filters, setFilters] = useState(noFilters)
+  const setFilter = (key, value) => setFilters((f) => ({ ...f, [key]: value }))
+  const query = useDebounced(filters.q).trim().toLowerCase()
+
+  // Same ward, already on the map, and not the holding being verified.
+  const neighbours = useMemo(() => (holdings || []).filter((h) => h.id !== household?.id
+    && h.ward === household?.ward && Number.isFinite(h.lat) && Number.isFinite(h.lng)),
+  [holdings, household?.id, household?.ward])
+  const roadOptions = useMemo(
+    () => [...new Set(neighbours.map((h) => h.road).filter(Boolean))].sort((a, b) => a.localeCompare(b)),
+    [neighbours],
+  )
+  const shownNeighbours = useMemo(() => neighbours.filter((h) => {
+    if (filters.road && h.road !== filters.road) return false
+    if (!matchesDues(filters.dues, h.dues)) return false
+    if (filters.loc === 'verified' && !h.verified) return false
+    if (filters.loc === 'unverified' && h.verified) return false
+    if (query && !`${h.id} ${h.holdingNo || ''} ${h.ownerName || ''}`.toLowerCase().includes(query)) return false
+    return true
+  }), [neighbours, filters.road, filters.dues, filters.loc, query])
+  const filtered = JSON.stringify(filters) !== JSON.stringify(noFilters)
 
   // The pin the verifier is about to commit. Starts at the GPS reading and
   // follows it on every recapture, but they may move it.
@@ -108,18 +142,21 @@ export default function VerifyLocationModal({ household, verifierName, busy, sav
         center={centre}
         zoom={point ? 17 : 13}
         scrollWheelZoom
+        preferCanvas
         style={{ height: '100%', width: '100%' }}
       >
-        <TileLayer key={theme} url={tiles.url} attribution={tiles.attribution} />
+        <BaseTiles />
         <MapResizer watch={fs} />
         <Recentre fix={fix} moved={moved} />
         <ClickToPlace onPlace={place} />
+        {filters.neighbours && <NeighbourPins holdings={shownNeighbours} />}
         {point && (
           <>
             {/* the device's stated margin of error, only while the pin is still its reading */}
-            {!moved && fix?.accuracy != null && (
+            {filters.accuracy && !moved && fix?.accuracy != null && (
               <Circle center={centre} radius={fix.accuracy}
-                pathOptions={{ color: 'var(--brand)', weight: 1, fillOpacity: 0.12 }} />
+                // A real colour, not var(--brand): the map draws on canvas, which cannot read CSS variables.
+                pathOptions={{ color: '#0f7b4e', weight: 1, fillOpacity: 0.12 }} />
             )}
             <Marker position={centre} icon={pinIcon} draggable eventHandlers={markerHandlers} ref={markerRef} />
           </>
@@ -155,12 +192,42 @@ export default function VerifyLocationModal({ household, verifierName, busy, sav
     </div>
   )
 
+  // The pin being verified is never filtered: these only affect the neighbours.
+  const panel = (
+    <aside className="verify-map-side">
+      <MapFilters bare
+        search={filters.q} onSearch={(v) => setFilter('q', v)} searchPlaceholder={t('mapFilters.search')}
+        onChange={setFilter} onReset={() => setFilters(noFilters)} filtered={filtered}
+        selects={[
+          { key: 'road', label: t('mapFilters.road'), value: filters.road, options: [
+            { value: '', label: t('mapFilters.allRoads') },
+            ...roadOptions.map((r) => ({ value: r, label: r })),
+          ] },
+          { key: 'dues', label: t('mapFilters.dues'), value: filters.dues, options: duesOptions(t) },
+          { key: 'loc', label: t('mapFilters.location'), value: filters.loc, options: [
+            { value: 'all', label: t('mapFilters.locAll') },
+            { value: 'verified', label: t('mapFilters.locVerified') },
+            { value: 'unverified', label: t('mapFilters.locUnverified') },
+          ] },
+        ]}
+        toggles={[
+          { key: 'neighbours', label: t('households.verify.showNeighbours'), checked: filters.neighbours },
+          { key: 'accuracy', label: t('households.verify.showAccuracy'), checked: filters.accuracy },
+        ]}
+        summary={t('mapFilters.showingHoldings', { shown: n(shownNeighbours.length), total: n(neighbours.length) })}
+      />
+    </aside>
+  )
+
   // Fullscreen keeps the readout and the confirm action on screen — the whole
   // point of the big map is to place the pin and commit without leaving it.
   if (fs) {
     return createPortal(
       <div className="map-portal verify-portal">
-        <div className="leaflet-shell" style={{ border: 'none', borderRadius: 0, flex: 1, minHeight: 0 }}>{mapInner}</div>
+        <div className="verify-map-grid" style={{ flex: 1, minHeight: 0 }}>
+          <div className="leaflet-shell verify-map" style={{ border: 'none', borderRadius: 0, height: '100%' }}>{mapInner}</div>
+          {panel}
+        </div>
         <div className="verify-portal-foot">
           <div className="grow">
             <div style={{ fontWeight: 700 }}>{household.head}</div>
@@ -188,7 +255,7 @@ export default function VerifyLocationModal({ household, verifierName, busy, sav
       title={t('households.verify.title')}
       subtitle={`${household.head} · ${t('households.verify.holding', { holding: digits(household.holding) })}`}
       onClose={onClose}
-      width={620}
+      width={960}
     >
       <div className="verify-id">
         <div>
@@ -216,7 +283,10 @@ export default function VerifyLocationModal({ household, verifierName, busy, sav
         </div>
       )}
 
-      <div className="verify-map" style={{ marginTop: 14 }}>{mapInner}</div>
+      <div className="verify-map-grid verify-map-frame" style={{ marginTop: 14 }}>
+        <div className="verify-map">{mapInner}</div>
+        {panel}
+      </div>
 
       {readout}
       <div className="tiny muted-3 mt-8">{t('households.verify.placeHint')}</div>

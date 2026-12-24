@@ -17,29 +17,18 @@
 // and a fix older than ten minutes is drawn dimmed and labelled "last seen"
 // rather than presented as where the van is now.
 
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
-import { MapContainer, TileLayer, CircleMarker, Marker, Popup, useMap } from 'react-leaflet'
+import { MapContainer, CircleMarker, Marker, Popup, useMap } from 'react-leaflet'
 import L from 'leaflet'
 import 'leaflet/dist/leaflet.css'
 import { PageHeader, Section, Status } from '../components/ui.jsx'
-import { MapResizer } from '../components/mapUtils.jsx'
+import { BaseTiles, FitToPoints, MapResizer } from '../components/mapUtils.jsx'
+import MapFilters, { duesOptions, matchesDues, useDebounced } from '../components/MapFilters.jsx'
 import { IconExpand, IconMinimize, IconRefresh } from '../components/Icons.jsx'
 import { socketUrl } from '../api/client.js'
 import { useData } from '../context/DataContext.jsx'
-import { useTheme } from '../context/ThemeContext.jsx'
 import { useLang } from '../i18n/index.jsx'
-
-const TILES = {
-  light: {
-    url: 'https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png',
-    attribution: '&copy; OpenStreetMap &copy; CARTO',
-  },
-  dark: {
-    url: 'https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png',
-    attribution: '&copy; OpenStreetMap &copy; CARTO',
-  },
-}
 
 const STATUS_COLOR = { on_route: '#0f7b4e', off_route: '#dc2626', idle: '#8a968f' }
 
@@ -89,12 +78,40 @@ function FlyTo({ target }) {
   return null
 }
 
+const PIN_DUE = { color: '#ffffff', weight: 1.5, fillColor: '#d97706', fillOpacity: 0.9 }
+const PIN_PAID = { color: '#ffffff', weight: 1.5, fillColor: '#0f7b4e', fillOpacity: 0.9 }
+
+// Every holding pin, drawn on the map's canvas (see `preferCanvas`). Memoised on
+// the holdings array: van frames arrive every few seconds and keep the same
+// array, so thousands of pins are not re-rendered just because a van moved.
+// No popup per pin — a click reports the holding and the page shows one popup.
+const HoldingPins = memo(function HoldingPins({ holdings, onPick }) {
+  return holdings.map((h) => (
+    <CircleMarker key={h.id} center={[h.lat, h.lng]} radius={6}
+      pathOptions={h.dues > 0 ? PIN_DUE : PIN_PAID}
+      eventHandlers={{ click: () => onPick(h) }} />
+  ))
+})
+
+const NO_FILTERS = { q: '', ward: '', road: '', dues: 'all', loc: 'all', vans: true }
+
 export default function LiveMap() {
-  const { api, holdingById } = useData()
-  const { theme } = useTheme()
-  const { t, n, taka, percent, time } = useLang()
+  const { api, holdings: holdingRows } = useData()
+  const { t, n, taka, percent, time, wardName } = useLang()
   const [active, setActive] = useState(null)
   const [fs, setFs] = useState(false)
+  const [filters, setFilters] = useState(NO_FILTERS)
+  const setFilter = (key, value) => setFilters((f) => ({
+    ...f, [key]: value, ...(key === 'ward' ? { road: '' } : null),
+  }))
+  // Search runs when typing pauses, not on every keystroke.
+  const query = useDebounced(filters.q).trim().toLowerCase()
+  // One lookup table instead of a linear search per pin.
+  const recordById = useMemo(() => new Map((holdingRows || []).map((h) => [h.id, h])), [holdingRows])
+  const holdingById = useCallback((id) => recordById.get(id), [recordById])
+  // The holding whose popup is open; one popup serves every pin.
+  const [picked, setPicked] = useState(null)
+  const pickHolding = useCallback((h) => setPicked(h), [])
 
   const [snapshot, setSnapshot] = useState(null)
   const [loading, setLoading] = useState(true)
@@ -299,7 +316,38 @@ export default function LiveMap() {
   // only decide where an empty map opens, never what it claims to show.
   const centre = snapshot?.centre || households[0] || CITY_CENTRE
 
-  const tiles = TILES[theme === 'dark' ? 'dark' : 'light']
+  const pickedRecord = picked ? holdingById(picked.id) : null
+
+  // --- filters ------------------------------------------------------------ #
+  const wardOptions = useMemo(
+    () => [...new Set(households.map((h) => h.ward).filter(Boolean))].sort(),
+    [households],
+  )
+  const roadOptions = useMemo(() => {
+    if (!filters.ward) return []
+    const names = households.filter((h) => h.ward === filters.ward)
+      .map((h) => recordById.get(h.id)?.road).filter(Boolean)
+    return [...new Set(names)].sort((a, b) => a.localeCompare(b))
+  }, [households, filters.ward, recordById])
+
+  const visible = useMemo(() => households.filter((h) => {
+    if (filters.ward && h.ward !== filters.ward) return false
+    if (!matchesDues(filters.dues, h.dues)) return false
+    if (filters.loc === 'verified' && !h.verified) return false
+    if (filters.loc === 'unverified' && h.verified) return false
+    const record = recordById.get(h.id)
+    if (filters.road && record?.road !== filters.road) return false
+    if (query) {
+      const hay = `${h.id} ${h.holdingNo || ''} ${record?.ownerName || ''}`.toLowerCase()
+      if (!hay.includes(query)) return false
+    }
+    return true
+  }), [households, filters.ward, filters.road, filters.dues, filters.loc, query, recordById])
+
+  const filtered = JSON.stringify(filters) !== JSON.stringify(NO_FILTERS)
+  // Refit when the filters change, or once the first pins arrive.
+  const fitKey = `${filters.ward}|${filters.road}|${filters.dues}|${filters.loc}|${query}|${households.length > 0}`
+
   const vanColor = (van) => STATUS_COLOR[van.driver?.status || van.status] || '#0f7b4e'
   const vanLabel = (van) => van.driver?.name || t('liveMap.van.plate', { plate: van.plate })
 
@@ -352,26 +400,24 @@ export default function LiveMap() {
 
   const mapBlock = (
     <>
-      <MapContainer key={fs ? 'fs' : 'inline'} center={[centre.lat, centre.lng]} zoom={13} scrollWheelZoom style={{ height: '100%', width: '100%' }}>
-        <TileLayer key={theme} url={tiles.url} attribution={tiles.attribution} />
+      <MapContainer key={fs ? 'fs' : 'inline'} center={[centre.lat, centre.lng]} zoom={13} scrollWheelZoom
+        preferCanvas style={{ height: '100%', width: '100%' }}>
+        <BaseTiles />
         <FlyTo target={activeVan} />
         <MapResizer watch={fs} />
-        {households.map((h) => {
+        <FitToPoints points={visible} fitKey={fitKey} />
+        <HoldingPins holdings={visible} onPick={pickHolding} />
+        {picked && (
           // The snapshot carries only what the map plots; the owner and road
           // for the popup come from the holding already in memory.
-          const record = holdingById(h.id)
-          return (
-            <CircleMarker key={h.id} center={[h.lat, h.lng]} radius={6}
-              pathOptions={{ color: '#ffffff', weight: 1.5, fillColor: h.dues > 0 ? '#d97706' : '#0f7b4e', fillOpacity: 0.9 }}>
-              <Popup>
-                <b>{record?.ownerName || h.id}</b><br />{h.id}<br />
-                {t('liveMap.popup.holding', { holding: h.holdingNo || record?.holdingNo || '—', road: record?.road || '—' })}<br />
-                {h.dues > 0 ? t('liveMap.popup.due', { amount: taka(h.dues) }) : t('liveMap.popup.noDues')}
-              </Popup>
-            </CircleMarker>
-          )
-        })}
-        {pinned.map((van) => (
+          <Popup key={picked.id} position={[picked.lat, picked.lng]} offset={[0, -4]}
+            eventHandlers={{ remove: () => setPicked(null) }}>
+            <b>{pickedRecord?.ownerName || picked.id}</b><br />{picked.id}<br />
+            {t('liveMap.popup.holding', { holding: picked.holdingNo || pickedRecord?.holdingNo || '—', road: pickedRecord?.road || '—' })}<br />
+            {picked.dues > 0 ? t('liveMap.popup.due', { amount: taka(picked.dues) }) : t('liveMap.popup.noDues')}
+          </Popup>
+        )}
+        {filters.vans && pinned.map((van) => (
           <Marker key={van.id} position={[van.lat, van.lng]}
             icon={vanIcon(vanColor(van), initialsOf(vanLabel(van)), van.stale)}
             eventHandlers={{ click: () => setActive(van.id) }}>
@@ -416,7 +462,7 @@ export default function LiveMap() {
         </div>
       )}
 
-      <div className="two-col">
+      <div className="livemap-grid">
         <Section title={t('liveMap.section.positions')} pad={false}
           actions={<span className="tiny muted">{t('liveMap.counts', {
             tracked: n(counts.tracked), vans: n(counts.vans), households: n(counts.holdings),
@@ -427,12 +473,36 @@ export default function LiveMap() {
                   <div className="map-portal">
                     <div className="leaflet-shell" style={{ flex: 1, minHeight: 0, border: 'none', borderRadius: 0 }}>{mapBlock}</div>
                   </div>, document.body)
-              : <div className="leaflet-shell" style={{ height: 480 }}>{mapBlock}</div>}
+              : <div className="leaflet-shell livemap-map">{mapBlock}</div>}
           </div>
         </Section>
 
+        <div className="livemap-side">
+        <MapFilters
+          search={filters.q} onSearch={(v) => setFilter('q', v)} searchPlaceholder={t('liveMap.filters.search')}
+          onChange={setFilter} onReset={() => setFilters(NO_FILTERS)} filtered={filtered}
+          selects={[
+            { key: 'ward', label: t('mapFilters.ward'), value: filters.ward, options: [
+              { value: '', label: t('mapFilters.allWards') },
+              ...wardOptions.map((w) => ({ value: w, label: wardName(w) })),
+            ] },
+            { key: 'road', label: t('mapFilters.road'), value: filters.road, disabled: !filters.ward, options: [
+              { value: '', label: filters.ward ? t('mapFilters.allRoads') : t('mapFilters.pickWard') },
+              ...roadOptions.map((r) => ({ value: r, label: r })),
+            ] },
+            { key: 'dues', label: t('mapFilters.dues'), value: filters.dues, options: duesOptions(t) },
+            { key: 'loc', label: t('liveMap.filters.location'), value: filters.loc, options: [
+              { value: 'all', label: t('liveMap.filters.locAll') },
+              { value: 'verified', label: t('liveMap.filters.locVerified') },
+              { value: 'unverified', label: t('liveMap.filters.locUnverified') },
+            ] },
+          ]}
+          toggles={[{ key: 'vans', label: t('liveMap.filters.showVans'), checked: filters.vans }]}
+          summary={t('liveMap.filters.showing', { shown: n(visible.length), total: n(households.length) })}
+        />
+
         <Section title={t('liveMap.section.collectors')}>
-          <div className="grid" style={{ gap: 10 }}>
+          <div className="grid livemap-vans" style={{ gap: 10 }}>
             {vans.map((van) => (
               <div key={van.id} className="row between"
                 style={{ padding: '11px 12px', borderRadius: 10, cursor: van.tracked ? 'pointer' : 'default', background: active === van.id ? 'var(--brand-050)' : 'var(--surface-2)', border: active === van.id ? '1px solid var(--brand-100)' : '1px solid transparent' }}
@@ -464,6 +534,7 @@ export default function LiveMap() {
             ))}
           </div>
         </Section>
+        </div>
       </div>
     </div>
   )

@@ -114,8 +114,18 @@
 @media (max-width: 560px) { .verify-id { grid-template-columns: 1fr 1fr; } }
 
 .verify-map {
-  position: relative; height: 260px; border-radius: 12px; overflow: hidden;
-  border: 1px solid var(--border); background: var(--surface-2);
+  position: relative; height: 460px; overflow: hidden; background: var(--surface-2);
+}
+/* The map and its neighbour filters side by side; one border round both. */
+.verify-map-grid { display: grid; grid-template-columns: minmax(0, 1fr) 250px; }
+.verify-map-grid > * { min-width: 0; }
+.verify-map-frame { border: 1px solid var(--border); border-radius: 12px; overflow: hidden; }
+.verify-map-side { border-left: 1px solid var(--border); padding: 14px; background: var(--surface); overflow-y: auto; }
+.verify-portal .verify-map-side { max-height: 100%; }
+@media (max-width: 760px) {
+  .verify-map-grid { grid-template-columns: 1fr; }
+  .verify-map { height: 340px; }
+  .verify-map-side { border-left: none; border-top: 1px solid var(--border); }
 }
 .verify-map-empty {
   position: absolute; inset: 0; display: flex; align-items: center; justify-content: center;
@@ -504,6 +514,28 @@
 .map-portal .leaflet-container { height: 100% !important; width: 100% !important; }
 .map-portal .route-map-cap { border-top: 1px solid var(--border); flex-shrink: 0; }
 .leaflet-container { font: inherit; background: var(--surface-2); }
+/* Live Map: a wide map with a filter / collector panel on the right. */
+.livemap-grid { display: grid; grid-template-columns: minmax(0, 1fr) 320px; gap: 18px; align-items: start; }
+.livemap-grid > * { min-width: 0; }
+.livemap-map { height: calc(100vh - 200px); min-height: 520px; }
+.livemap-side { display: grid; gap: 18px; }
+.livemap-vans { max-height: 420px; overflow-y: auto; }
+@media (max-width: 1000px) {
+  .livemap-grid { grid-template-columns: 1fr; }
+  .livemap-map { height: 60vh; min-height: 380px; }
+}
+/* Routes: a route's map with its filter panel on the right. */
+.route-map-grid { display: grid; grid-template-columns: minmax(0, 1fr) 280px; }
+.route-map-grid > * { min-width: 0; }
+.route-map-canvas { height: calc(100vh - 260px); min-height: 520px; }
+.route-map-side { border-left: 1px solid var(--border); padding: 14px; background: var(--surface); overflow-y: auto; }
+@media (max-width: 1000px) {
+  .route-map-grid { grid-template-columns: 1fr; }
+  .route-map-canvas { height: 60vh; min-height: 380px; }
+  .route-map-side { border-left: none; border-top: 1px solid var(--border); }
+}
+/* Esri has no dark street style: darken the same tiles in dark theme. */
+.tiles-dark { filter: invert(1) hue-rotate(180deg) brightness(0.95) contrast(0.9); }
 .lf-pin-wrap { background: none; border: none; }
 .lf-pin {
   width: 30px; height: 30px; border-radius: 50% 50% 50% 0; transform: rotate(-45deg);

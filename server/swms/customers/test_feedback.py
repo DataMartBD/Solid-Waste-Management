@@ -264,10 +264,15 @@ class HoldingPhotoTests(FeedbackData):
 
 
 class CustomerMobileTests(FeedbackData):
-    def test_a_new_customer_needs_a_mobile(self):
+    def test_a_new_customer_may_have_no_mobile(self):
         response = self.create(collectionPoint="floor", households=[{"head": "Rahim", "unit": "1A"}])
+        self.assertEqual(response.status_code, 201, response.data)
+
+    def test_a_mobile_that_is_given_must_be_valid(self):
+        response = self.create(
+            collectionPoint="floor", households=[{"head": "Rahim", "unit": "1A", "phone": "12345"}]
+        )
         self.assertEqual(response.status_code, 400)
-        self.assertEqual(list(response.data["fields"]["households"][0]), ["phone"])
 
 
 class CityFilterTests(FeedbackData):

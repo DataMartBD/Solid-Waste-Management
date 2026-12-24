@@ -42,6 +42,14 @@ export default {
     'liveMap.popup.coverage': 'Coverage: {value}',
 
     'liveMap.coverage': '{value} coverage',
+
+    'liveMap.filters.search': 'Holding no., ID or owner',
+    'liveMap.filters.location': 'Location',
+    'liveMap.filters.locAll': 'Verified and unverified',
+    'liveMap.filters.locVerified': 'Verified only',
+    'liveMap.filters.locUnverified': 'Unverified only',
+    'liveMap.filters.showVans': 'Show vans',
+    'liveMap.filters.showing': 'Showing {shown} of {total} holdings',
   },
   bn: {
     'liveMap.title': 'লাইভ ম্যাপ',
@@ -78,5 +86,13 @@ export default {
     'liveMap.popup.coverage': 'আওতা: {value}',
 
     'liveMap.coverage': 'আওতা {value}',
+
+    'liveMap.filters.search': 'হোল্ডিং নং, আইডি বা মালিক',
+    'liveMap.filters.location': 'লোকেশন',
+    'liveMap.filters.locAll': 'ভেরিফায়েড ও আনভেরিফায়েড',
+    'liveMap.filters.locVerified': 'শুধু ভেরিফায়েড',
+    'liveMap.filters.locUnverified': 'শুধু আনভেরিফায়েড',
+    'liveMap.filters.showVans': 'ভ্যান দেখান',
+    'liveMap.filters.showing': '{total}টির মধ্যে {shown}টি হোল্ডিং দেখানো হচ্ছে',
   },
 }

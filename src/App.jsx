@@ -1,3 +1,4 @@
+import { lazy, Suspense } from 'react'
 import { Routes, Route, Navigate, useLocation } from 'react-router-dom'
 import { useAuth } from './context/AuthContext.jsx'
 import { canAccess, homeFor } from './access.js'
@@ -8,7 +9,6 @@ import Oversight from './pages/Oversight.jsx'
 import OperationsReports from './pages/OperationsReports.jsx'
 import FinanceReports from './pages/FinanceReports.jsx'
 import Setup from './pages/Setup.jsx'
-import LiveMap from './pages/LiveMap.jsx'
 import Agencies from './pages/Agencies.jsx'
 import Users from './pages/Users.jsx'
 import Holdings from './pages/Holdings.jsx'
@@ -16,7 +16,6 @@ import HoldingEditor from './pages/HoldingEditor.jsx'
 import HoldingHouseholds from './pages/HoldingHouseholds.jsx'
 import Surveys from './pages/Surveys.jsx'
 import SurveyEntry from './pages/SurveyEntry.jsx'
-import RoutesPage from './pages/RoutesPage.jsx'
 import Complaints from './pages/Complaints.jsx'
 import Billing from './pages/Billing.jsx'
 import Fleet from './pages/Fleet.jsx'
@@ -28,6 +27,20 @@ import Citizen from './pages/Citizen.jsx'
 import Landing from './pages/Landing.jsx'
 import './styles/login.css'
 import './styles/app.css'
+
+// The map pages carry Leaflet and its CSS; they load in their own chunk the
+// first time someone opens them, so every other page downloads less.
+const LiveMap = lazy(() => import('./pages/LiveMap.jsx'))
+const RoutesPage = lazy(() => import('./pages/RoutesPage.jsx'))
+
+function PageLoading() {
+  return (
+    <div className="center row gap-8" style={{ padding: '48px 16px', justifyContent: 'center' }}>
+      <span className="spinner spinner-dark" />
+    </div>
+  )
+}
+const lazyPage = (element) => <Suspense fallback={<PageLoading />}>{element}</Suspense>
 
 function Protected({ children }) {
   const { user, ready } = useAuth()
@@ -76,7 +89,7 @@ export default function App() {
         <Route path="finance-reports" element={gated(<FinanceReports />)} />
         <Route path="agency-reports" element={<Navigate to="/app/operations-reports" replace />} />
         <Route path="oversight" element={<Navigate to="/app/city-dashboard" replace />} />
-        <Route path="live" element={gated(<LiveMap />)} />
+        <Route path="live" element={gated(lazyPage(<LiveMap />))} />
         <Route path="holdings" element={gated(<Holdings />)} />
         <Route path="holdings/new" element={gated(<HoldingEditor />)} />
         <Route path="holdings/:id/edit" element={gated(<HoldingEditor />)} />
@@ -85,7 +98,7 @@ export default function App() {
         <Route path="surveys/new" element={gated(<SurveyEntry />)} />
         <Route path="collection" element={gated(<Collection />)} />
         <Route path="route-plan" element={gated(<RoutePlan />)} />
-        <Route path="routes" element={gated(<RoutesPage />)} />
+        <Route path="routes" element={gated(lazyPage(<RoutesPage />))} />
         <Route path="complaints" element={gated(<Complaints />)} />
         <Route path="billing" element={gated(<Billing />)} />
         <Route path="fleet" element={gated(<Fleet />)} />
